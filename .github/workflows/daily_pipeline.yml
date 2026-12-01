@@ -4,6 +4,12 @@ on:
   schedule:
     - cron: '0 1 * * 1,3,5'   # Mon/Wed/Fri 08:00 ICT = 01:00 UTC
   workflow_dispatch:
+    inputs:
+      quota:
+        description: 'Override daily_quota for this run (e.g. 1 to time one image on the runner). Empty = config/settings.yaml'
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: write
@@ -11,12 +17,16 @@ permissions:
 jobs:
   generate:
     runs-on: ubuntu-latest
+    # Local CPU Real-ESRGAN is ~7 min/image on a 4-thread Mac; runner speed is unmeasured.
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
+          cache: 'pip'
+          cache-dependency-path: requirements.txt
 
       - name: Install Python dependencies
         run: pip install -r requirements.txt
@@ -26,17 +36,30 @@ jobs:
           sudo apt-get install -y libimage-exiftool-perl
           echo "exiftool version: $(exiftool -ver)"
 
-      - name: Install Real-ESRGAN general-x4v3 (CPU torch, free alternative to Replicate)
+      # torch/torchvision come from the CPU-only index (no CUDA download), so they are not in
+      # requirements.txt. torchvision is installed here too, otherwise spandrel would pull a
+      # CUDA build from PyPI.
+      - name: Install CPU-only torch + spandrel (local Real-ESRGAN x4plus)
         run: |
-          pip install numpy
-          pip install torch --index-url https://download.pytorch.org/whl/cpu
-          mkdir -p "$HOME/weights"
-          curl -sSL -o "$HOME/weights/realesr-general-x4v3.pth" https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesr-general-x4v3.pth
-          echo "REALESRGAN_WEIGHTS=$HOME/weights/realesr-general-x4v3.pth" >> "$GITHUB_ENV"
+          pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          pip install spandrel==0.4.2
+          python -c "import torch, spandrel; print('torch', torch.__version__, 'spandrel', spandrel.__version__, 'threads', torch.get_num_threads())"
+
+      - name: Cache Real-ESRGAN weights
+        uses: actions/cache@v4
+        with:
+          path: .cache/realesrgan
+          key: realesrgan-x4plus-4fa0d389
 
       - name: Run pipeline
         env:
+          DAILY_QUOTA_OVERRIDE: ${{ inputs.quota }}
+          METADATA_PROVIDER: groq
+          UPSCALE_BACKEND: local
+          REALESRGAN_CACHE_DIR: .cache/realesrgan
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           REPLICATE_API_TOKEN: ${{ secrets.REPLICATE_API_TOKEN }}
           ADOBE_STOCK_SFTP_USER: ${{ secrets.ADOBE_STOCK_SFTP_USER }}
           ADOBE_STOCK_SFTP_PASS: ${{ secrets.ADOBE_STOCK_SFTP_PASS }}

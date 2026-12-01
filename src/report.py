@@ -2,31 +2,35 @@ import logging
 from datetime import date
 from pathlib import Path
 
+from . import cost_tracker
+from .review_notes import ReviewNotes
+
 log = logging.getLogger(__name__)
 
-COST_PER_IMAGE = 0.041   # gpt-image-2 medium 1536x1024
-COST_PER_UPSCALE = 0.003  # Replicate Real-ESRGAN
-COST_GPT4O_FIXED = 0.002  # prompt expand + keyword gen per run (gpt-4o-mini)
 
-
-def write(results: dict, log_path: Path) -> None:
-    today = date.today().isoformat()
+def build_text(results: dict, today: str, notes: ReviewNotes | None = None, counts: dict | None = None) -> str:
     ok = results.get("ok", [])
     failed = results.get("failed", [])
-
-    cost = len(ok) * (COST_PER_IMAGE + COST_PER_UPSCALE) + COST_GPT4O_FIXED
+    counts = cost_tracker.counts() if counts is None else counts
 
     lines = [
         f"\n[{today}] Pipeline complete",
         f"  Succeeded : {len(ok)}",
         f"  Failed    : {len(failed)}",
-        f"  Est. cost : ${cost:.3f}",
+        f"  Cost      : ${cost_tracker.total(counts):.3f} ({cost_tracker.breakdown(counts)})",
     ]
 
     for f in failed:
         lines.append(f"  FAIL [{f['niche']}]: {f['error']}")
 
-    text = "\n".join(lines)
+    if notes:
+        lines.append(notes.format_text())
+
+    return "\n".join(lines)
+
+
+def write(results: dict, log_path: Path, notes: ReviewNotes | None = None) -> None:
+    text = build_text(results, date.today().isoformat(), notes)
     print(text)
     log.info(text)
 

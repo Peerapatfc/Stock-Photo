@@ -23,8 +23,18 @@ def _check_openai() -> tuple[bool, str]:
         return False, f"OPENAI_API_KEY check failed: {e}"
 
 
+def _check_llm() -> tuple[bool, str]:
+    """Key presence only — no request, so Groq/Gemini free-tier quota isn't spent on checks."""
+    from .llm_client import provider_chain
+
+    chain = provider_chain()
+    if not chain:
+        return False, "no key for METADATA_PROVIDER chain (set GROQ_API_KEY and/or GEMINI_API_KEY)"
+    return True, "providers: " + " → ".join(chain)
+
+
 def _check_replicate() -> tuple[bool, str]:
-    if os.environ.get("REALESRGAN_WEIGHTS"):
+    if os.environ.get("UPSCALE_BACKEND", "local").strip().lower() != "replicate":
         return True, "not needed (local Real-ESRGAN)"
     token = os.environ.get("REPLICATE_API_TOKEN", "")
     if not token:
@@ -104,6 +114,7 @@ def run_checks() -> bool:
     """Check API tokens. Required tokens failure = abort. Optional = warn only."""
     required = [
         ("OpenAI", _check_openai),
+        ("LLM (metadata)", _check_llm),
         ("Replicate", _check_replicate),
     ]
     optional = [

@@ -17,6 +17,10 @@ MAX_MEAN_SATURATION = 155    # was 140; rejected-by-QC images reviewed by hand l
 MAX_HIGH_SAT_FRACTION = 0.18 # tighter; 0.30 was letting neon artifacts through
 MAX_CONTRAST_RATIO = 40.0    # was 10; p99/p5 hit 25-35 on normal photos with natural shadows. Exposure checks still cap clipping
 
+# Reason (with metrics) for the most recent rejection by check()/check_post_upscale();
+# "" when the last check passed. Callers keep using the bool return value.
+last_reason = ""
+
 
 def _sharpness_score(img: Image.Image) -> float:
     edges = img.convert("L").filter(ImageFilter.FIND_EDGES)
@@ -64,6 +68,8 @@ def _contrast_ratio(img: Image.Image) -> float:
 
 
 def check(image_path: Path, rejected_dir: Path) -> bool:
+    global last_reason
+    last_reason = ""
     try:
         if image_path.stat().st_size < MIN_FILE_BYTES:
             _reject(image_path, rejected_dir, f"file too small ({image_path.stat().st_size} bytes)")
@@ -122,6 +128,8 @@ def check(image_path: Path, rejected_dir: Path) -> bool:
 
 def check_post_upscale(image_path: Path, rejected_dir: Path) -> bool:
     """QC gate after Real-ESRGAN upscale — catches halos, ringing, and color drift."""
+    global last_reason
+    last_reason = ""
     try:
         with Image.open(image_path) as img:
             if img.mode != "RGB":
@@ -154,6 +162,8 @@ def check_post_upscale(image_path: Path, rejected_dir: Path) -> bool:
 
 
 def _reject(image_path: Path, rejected_dir: Path, reason: str) -> None:
+    global last_reason
+    last_reason = reason
     rejected_dir.mkdir(parents=True, exist_ok=True)
     shutil.move(str(image_path), str(rejected_dir / image_path.name))
     log.warning(f"QC rejected {image_path.name}: {reason}")

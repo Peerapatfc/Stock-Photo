@@ -9,6 +9,8 @@ from pathlib import Path
 from openai import OpenAI
 from tenacity import retry, stop_after_attempt, wait_exponential
 
+from . import cost_tracker
+
 client = OpenAI()
 log = logging.getLogger(__name__)
 
@@ -23,6 +25,7 @@ def generate_image(prompt: str) -> bytes:
         quality="high",
         n=1,
     )
+    cost_tracker.record("gpt-image-2")  # billed once the image is returned, even if QC rejects it later
     data = response.data[0]
     if data.b64_json:
         return base64.b64decode(data.b64_json)

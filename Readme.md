@@ -2,7 +2,7 @@
 
 Daily automated pipeline: generate AI stock photos → upscale → embed metadata → upload to Adobe Stock.
 
-**Stack:** gpt-image-2 · Real-ESRGAN (Replicate) · exiftool · paramiko · Google Drive · Telegram · GitHub Actions
+**Stack:** gpt-image-2 · Real-ESRGAN x4plus (local CPU; Replicate as rollback) · Groq gpt-oss-120b / Gemini (metadata) · exiftool · paramiko · Google Drive · Telegram · GitHub Actions
 
 ---
 
@@ -11,10 +11,13 @@ Daily automated pipeline: generate AI stock photos → upscale → embed metadat
 ```
 run_daily.py
     └── pipeline.py
-          ├── prompt_generator.py      — weighted niche rotation + GPT-4o prompt expansion
+          ├── prompt_generator.py      — weighted niche rotation + LLM prompt expansion (llm_client)
           ├── image_generator.py       — gpt-image-2 medium 1536×1024 (tenacity retry)
           ├── qc_checker.py            — resolution / filesize / color mode checks
-          ├── upscaler.py              — Real-ESRGAN x2 via Replicate → 3072×2048
+          ├── upscaler.py              — Real-ESRGAN x4plus on CPU (or Replicate) → 3072×2048 + saturation guard
+          ├── llm_client.py            — Groq → Gemini fallback (OpenAI-compatible, tenacity retry)
+          ├── cost_tracker.py          — counts paid calls actually made
+          ├── review_notes.py          — per-image review notes for report + Telegram
           ├── metadata_writer.py       — exiftool IPTC 2025.1 + Adobe Stock required fields
           ├── adobe_stock_uploader.py  — paramiko SFTP → sftp.contributor.adobestock.com
           ├── google_drive_uploader.py — OAuth2 upload to dated Drive subfolder (optional)
@@ -40,7 +43,15 @@ output/YYYY-MM-DD/
 
 ```bash
 pip install -r requirements.txt
+# local Real-ESRGAN (default UPSCALE_BACKEND=local): CPU-only torch from the PyTorch index
+pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+pip install spandrel==0.4.2
+# tests (fully mocked, no network/torch needed)
+pip install -r requirements-dev.txt && python -m pytest -q
 ```
+
+The RealESRGAN_x4plus weights (64 MB) download on first use into `.cache/realesrgan`
+(`REALESRGAN_CACHE_DIR`) and are checked against a pinned size + sha256.
 
 ### 2. Install exiftool
 
@@ -94,8 +105,10 @@ Required secrets (Settings → Secrets → Actions):
 
 | Secret | Required | Value |
 |--------|----------|-------|
-| `OPENAI_API_KEY` | Yes | OpenAI API key |
-| `REPLICATE_API_TOKEN` | Yes | Replicate API token |
+| `OPENAI_API_KEY` | Yes | OpenAI API key (gpt-image-2) |
+| `GROQ_API_KEY` | Yes* | Groq key — prompt expansion + metadata |
+| `GEMINI_API_KEY` | Yes* | Gemini key — LLM fallback (*at least one of the two) |
+| `REPLICATE_API_TOKEN` | No | Only for `UPSCALE_BACKEND=replicate` or as fallback if local upscaling fails |
 | `ADOBE_STOCK_SFTP_USER` | No | Adobe Stock contributor SFTP username |
 | `ADOBE_STOCK_SFTP_PASS` | No | Adobe Stock contributor SFTP password |
 | `GOOGLE_OAUTH_CLIENT_ID` | No | Google OAuth2 client ID |
@@ -105,7 +118,11 @@ Required secrets (Settings → Secrets → Actions):
 | `TELEGRAM_BOT_TOKEN` | No | Telegram bot token (from @BotFather) |
 | `TELEGRAM_CHAT_ID` | No | Telegram chat/channel ID |
 
-Manual trigger: Actions → Daily Stock Photo Pipeline → Run workflow
+Manual trigger: Actions → Daily Stock Photo Pipeline → Run workflow. Set the `quota` input to `1`
+to time one image on the runner (the log prints `Upscaled → … in Ns` per image).
+
+Rollback without a code change: set env `METADATA_PROVIDER=openai` (gpt-4o-mini) and/or
+`UPSCALE_BACKEND=replicate` in the workflow's "Run pipeline" step.
 
 ---
 
@@ -137,10 +154,13 @@ Cooldown: 3 days per niche — prevents "similar content" rejection
 
 | Item | Cost/day | Cost/month |
 |------|----------|------------|
-| gpt-image-2 medium | $0.123 | $3.69 |
-| Real-ESRGAN (Replicate) | $0.009 | $0.27 |
-| GPT-4o metadata | ~$0.02 | $0.60 |
-| **Total** | **~$0.15** | **~$4.56** |
+| gpt-image-2 (incl. QC-rejected images) | $0.123+ | $3.69+ |
+| Real-ESRGAN (local CPU) | $0 | $0 |
+| Groq / Gemini metadata (free tier) | $0 | $0 |
+| **Total** | **~$0.12+** | **~$3.7+** |
+
+The report and Telegram message show the real cost of each run (`cost_tracker`: every paid
+call actually made), not this estimate.
 
 Break-even: ~14 downloads/month at 33% Adobe Stock royalty
 

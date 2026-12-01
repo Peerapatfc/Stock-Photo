@@ -5,11 +5,8 @@ from datetime import date, timedelta
 from pathlib import Path
 
 import yaml
-from openai import OpenAI
 
-from . import market_insights
-
-client = OpenAI()
+from . import llm_client, market_insights
 
 BLOCKED_TERMS = [
     # Artist names (copyright in prompt = noncompliance)
@@ -122,9 +119,8 @@ def sanitize_metadata(title: str, description: str, keywords: list[str]) -> tupl
 
 
 def _expand_prompt(base_prompt: str, niche_name: str) -> str:
-    response = client.chat.completions.create(
-        model="gpt-4o-mini",
-        messages=[
+    completion = llm_client.chat(
+        [
             {
                 "role": "system",
                 "content": (
@@ -173,8 +169,9 @@ def _expand_prompt(base_prompt: str, niche_name: str) -> str:
         max_tokens=300,
         temperature=0.9,
     )
-    raw = response.choices[0].message.content.strip()
-    return _sanitize(raw)
+    if completion.fallback:
+        logging.getLogger(__name__).warning(f"Prompt expansion via fallback provider {completion.provider}")
+    return _sanitize(completion.text)
 
 
 def generate_prompts(
@@ -202,7 +199,13 @@ def generate_prompts(
     results = []
     for niche in selected:
         base = _pick_subject(niche, subject_log, today)
-        prompt = _expand_prompt(base, niche["name"])
+        try:
+            prompt = _expand_prompt(base, niche["name"])
+        except Exception as e:  # LLM down/quota: an unexpanded prompt beats losing the run
+            logging.getLogger(__name__).error(f"Prompt expansion failed ({e}) — using base prompt")
+            prompt = _sanitize(
+                f"{base}. photorealistic, commercial stock photography, natural lighting, no people, no watermark, 4K"
+            )
         results.append((prompt, niche["name"]))
 
     save_usage_log(subject_log_path, subject_log)
