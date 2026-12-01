@@ -22,8 +22,8 @@ permissions:
 jobs:
   generate:
     runs-on: ubuntu-latest
-    # Local CPU Real-ESRGAN is ~7 min/image on a 4-thread Mac; runner speed is unmeasured.
-    timeout-minutes: 150
+    # Local general-x4v3 at full 1536x1024 input: ~20 s/image on a 4-thread Mac; runner unmeasured.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
 
@@ -41,20 +41,26 @@ jobs:
           sudo apt-get install -y libimage-exiftool-perl
           echo "exiftool version: $(exiftool -ver)"
 
-      # torch/torchvision come from the CPU-only index (no CUDA download), so they are not in
-      # requirements.txt. torchvision is installed here too, otherwise spandrel would pull a
-      # CUDA build from PyPI.
-      - name: Install CPU-only torch + spandrel (local Real-ESRGAN x4plus)
-        run: |
-          pip install torch==2.15.0 torchvision==0.29.1 --index-url https://download.pytorch.org/whl/cpu
-          pip install spandrel==0.4.2
-          python -c "import torch, spandrel; print('torch', torch.__version__, 'spandrel', spandrel.__version__, 'threads', torch.get_num_threads())"
-
       - name: Cache Real-ESRGAN weights
         uses: actions/cache@v4
         with:
-          path: .cache/realesrgan
-          key: realesrgan-x4plus-4fa0d389
+          path: ~/weights
+          key: realesr-general-x4v3-v0.2.5.0-8dc7edb9
+
+      # Upstream publishes no checksum; sha256 pinned from a real download of the URL below.
+      - name: Install Real-ESRGAN general-x4v3 (CPU torch, free alternative to Replicate)
+        run: |
+          pip install numpy
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          mkdir -p "$HOME/weights"
+          W="$HOME/weights/realesr-general-x4v3.pth"
+          SHA=8dc7edb9ac80ccdc30c3a5dca6616509367f05fbc184ad95b731f05bece96292
+          if ! echo "$SHA  $W" | sha256sum -c --status 2>/dev/null; then
+            curl -fsSL --retry 3 --max-time 120 -o "$W.part" https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesr-general-x4v3.pth
+            echo "$SHA  $W.part" | sha256sum -c -
+            mv "$W.part" "$W"
+          fi
+          echo "REALESRGAN_WEIGHTS=$W" >> "$GITHUB_ENV"
 
       - name: Run pipeline
         env:
@@ -62,12 +68,10 @@ jobs:
           DAILY_QUOTA_OVERRIDE: ${{ inputs.quota }}
           SKIP_SFTP_UPLOAD: ${{ inputs.skip_upload }}
           METADATA_PROVIDER: groq
-          UPSCALE_BACKEND: local
-          REALESRGAN_CACHE_DIR: .cache/realesrgan
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          # Optional: only used by UPSCALE_BACKEND=replicate (rollback) or if local upscaling fails.
+          # Optional: only used with UPSCALE_BACKEND=replicate (rollback) or if local upscaling fails.
           REPLICATE_API_TOKEN: ${{ secrets.REPLICATE_API_TOKEN }}
           ADOBE_STOCK_SFTP_USER: ${{ secrets.ADOBE_STOCK_SFTP_USER }}
           ADOBE_STOCK_SFTP_PASS: ${{ secrets.ADOBE_STOCK_SFTP_PASS }}

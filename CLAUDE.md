@@ -2,7 +2,7 @@
 
 ## Project Goal
 
-Daily pipeline: gpt-image-2 → Real-ESRGAN upscale (local CPU) → IPTC metadata (Groq LLM) → Adobe Stock SFTP upload → Google Drive backup → Telegram notification.
+Daily pipeline: gpt-image-2 → Real-ESRGAN general-x4v3 upscale (local CPU, free) → IPTC metadata (Groq LLM) → Adobe Stock SFTP upload → Google Drive backup → Telegram notification.
 Target: 3 images/day, ~$4.56/month cost, sell on Adobe Stock at 33% royalty.
 
 ## Key Constraints
@@ -13,8 +13,8 @@ Target: 3 images/day, ~$4.56/month cost, sell on Adobe Stock at 33% royalty.
 - **SFTP skipped when credentials missing** — `ADOBE_STOCK_SFTP_USER/PASS` not set = pipeline continues without upload.
 - **Google Drive skipped when credentials missing** — all 4 `GOOGLE_OAUTH_*` + `GOOGLE_DRIVE_FOLDER_ID` must be set; any missing = skip gracefully.
 - **Telegram skipped when credentials missing** — `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID` both required; sends photo of first successful image.
-- **Real-ESRGAN, never a Pillow upscale** — Adobe Stock detects and rejects simple LANCZOS upscaling. Default `UPSCALE_BACKEND=local`: RealESRGAN_x4plus on CPU (torch + spandrel, fp32, 4 threads, 128px tiles, 1MP in → 4x → resized *down* to 3072x2048). Weights auto-download to `.cache/realesrgan`, verified by size + pinned sha256. Replicate = rollback, or automatic fallback if local fails and `REPLICATE_API_TOKEN` is set.
-- **Saturation guard, not a looser QC** — ESRGAN adds ~2pt to the high-saturation fraction; `upscaler.reduce_saturation` scales HSV-S (x0.97 steps, floor 0.85) only when the output would fail `check_post_upscale`. Don't raise `MAX_HIGH_SAT_FRACTION` instead.
+- **Real-ESRGAN, never a Pillow upscale** — Adobe Stock detects and rejects simple LANCZOS upscaling. Upscaling is **local and free**: `realesr-general-x4v3` (SRVGGNetCompact, plain CPU torch) at full 1536x1024 input → 4x → resized *down* to 3072x2048, used whenever `REALESRGAN_WEIGHTS` points at the weights (the workflow downloads them, sha256-checked, and caches them). ~20 s/image on a 4-thread Mac. Replicate (paid) only if `REALESRGAN_WEIGHTS` is unset, `UPSCALE_BACKEND=replicate`, or local fails and `REPLICATE_API_TOKEN` is set.
+- **Saturation guard, not a looser QC** — ESRGAN nudges the high-saturation fraction up (+0.4–1.2pt measured); `upscaler.reduce_saturation` scales HSV-S (x0.97 steps, floor 0.85) only when the output would fail `check_post_upscale`, otherwise it is a no-op. Don't raise `MAX_HIGH_SAT_FRACTION` instead.
 - **LLM text calls go through `src/llm_client.py`** — Groq `openai/gpt-oss-120b` (free, quota shared org-wide) → Gemini (`GEMINI_MODEL`, default `gemini-3.5-flash-lite`, unverified) → gpt-4o-mini (paid, last resort). Falls back on any API error except a plain 400; fallbacks show up in review notes. If expansion fails entirely, the base prompt is used. Never call `OpenAI()` chat directly; gpt-image-2 stays on OpenAI.
 - **Manual runs never touch rotation state** — `DAILY_QUOTA_OVERRIDE` (capped at `daily_quota`) ⇒ no write to `data/niche_usage_log.json` / `subject_usage_log.json` and no commit; `SKIP_SFTP_UPLOAD=true` skips Adobe upload.
 - **Costs come from `cost_tracker`** — call `cost_tracker.record()` after every paid call (incl. QC-rejected images); reports never estimate from `len(ok)`.
@@ -52,9 +52,9 @@ GEMINI_API_KEY            — LLM fallback; GEMINI_MODEL overrides the (unverifi
 METADATA_PROVIDER         — groq (default) | gemini | openai (rollback)
 GROQ_FALLBACK             — auto: groq→gemini→openai (default) | gemini: gemini→openai | none
 SKIP_SFTP_UPLOAD          — true = skip Adobe upload (workflow_dispatch input `skip_upload`, default true)
-UPSCALE_BACKEND           — local (default) | replicate (rollback)
-REALESRGAN_CACHE_DIR      — weights cache (default .cache/realesrgan); UPSCALE_THREADS (default 4)
-REPLICATE_API_TOKEN       — only for UPSCALE_BACKEND=replicate / local-failure fallback (optional)
+REALESRGAN_WEIGHTS        — path to realesr-general-x4v3.pth → local CPU upscaling (set by the workflow)
+UPSCALE_BACKEND           — replicate = force Replicate rollback (default: local when weights are set)
+REPLICATE_API_TOKEN       — only for the Replicate rollback / local-failure fallback (optional)
 DAILY_QUOTA_OVERRIDE      — overrides daily_quota (workflow_dispatch input `quota`)
 ADOBE_STOCK_SFTP_USER     — contributor SFTP username (optional)
 ADOBE_STOCK_SFTP_PASS     — contributor SFTP password (optional)
@@ -79,7 +79,7 @@ Required Adobe Stock fields: `Title`, `Description`, `Keywords`, `DigitalSourceT
 
 - Cron: `0 1 * * 1,3,5` (Mon/Wed/Fri 08:00 ICT)
 - Installs exiftool via `apt-get install -y libimage-exiftool-perl`
-- Installs CPU-only `torch==2.15.0 torchvision==0.29.1` (PyTorch CPU index, not in requirements.txt) + `spandrel==0.4.2`; caches pip and `.cache/realesrgan`; `timeout-minutes: 150`
+- Installs CPU-only torch (PyTorch CPU index, not in requirements.txt) and realesr-general-x4v3 weights (sha256-checked, cached in `~/weights`) → `REALESRGAN_WEIGHTS`; caches pip; `timeout-minutes: 60`
 - `workflow_dispatch` inputs: `quota` (→ `DAILY_QUOTA_OVERRIDE`; `1` times a real runner, skips the log commit) and `skip_upload` (default true → `SKIP_SFTP_UPLOAD`). Scheduled runs get neither.
 - Commits `data/niche_usage_log.json` + `logs/pipeline.log` back to repo after each run
 - Uploads `output/*/ready/` as artifact (7-day retention)

@@ -2,7 +2,7 @@
 
 Daily automated pipeline: generate AI stock photos → upscale → embed metadata → upload to Adobe Stock.
 
-**Stack:** gpt-image-2 · Real-ESRGAN x4plus (local CPU; Replicate as rollback) · Groq gpt-oss-120b / Gemini (metadata) · exiftool · paramiko · Google Drive · Telegram · GitHub Actions
+**Stack:** gpt-image-2 · Real-ESRGAN general-x4v3 (local CPU; Replicate as rollback) · Groq gpt-oss-120b / Gemini (metadata) · exiftool · paramiko · Google Drive · Telegram · GitHub Actions
 
 ---
 
@@ -14,7 +14,7 @@ run_daily.py
           ├── prompt_generator.py      — weighted niche rotation + LLM prompt expansion (llm_client)
           ├── image_generator.py       — gpt-image-2 medium 1536×1024 (tenacity retry)
           ├── qc_checker.py            — resolution / filesize / color mode checks
-          ├── upscaler.py              — Real-ESRGAN x4plus on CPU (or Replicate) → 3072×2048 + saturation guard
+          ├── upscaler.py              — Real-ESRGAN general-x4v3 on CPU (or Replicate) → 3072×2048 + saturation guard
           ├── llm_client.py            — Groq → Gemini fallback (OpenAI-compatible, tenacity retry)
           ├── cost_tracker.py          — counts paid calls actually made
           ├── review_notes.py          — per-image review notes for report + Telegram
@@ -43,15 +43,13 @@ output/YYYY-MM-DD/
 
 ```bash
 pip install -r requirements.txt
-# local Real-ESRGAN (default UPSCALE_BACKEND=local): CPU-only torch from the PyTorch index
-pip install torch==2.15.0 torchvision==0.29.1 --index-url https://download.pytorch.org/whl/cpu
-pip install spandrel==0.4.2
+# local Real-ESRGAN: CPU-only torch + realesr-general-x4v3 weights (5 MB)
+pip install torch --index-url https://download.pytorch.org/whl/cpu
+curl -fsSL -o realesr-general-x4v3.pth https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesr-general-x4v3.pth
+export REALESRGAN_WEIGHTS=$PWD/realesr-general-x4v3.pth   # unset = Replicate (paid)
 # tests (fully mocked, no network/torch needed)
 pip install -r requirements-dev.txt && python -m pytest -q
 ```
-
-The RealESRGAN_x4plus weights (64 MB) download on first use into `.cache/realesrgan`
-(`REALESRGAN_CACHE_DIR`) and are checked against a pinned size + sha256.
 
 ### 2. Install exiftool
 
@@ -108,7 +106,7 @@ Required secrets (Settings → Secrets → Actions):
 | `OPENAI_API_KEY` | Yes | OpenAI API key (gpt-image-2) |
 | `GROQ_API_KEY` | Yes* | Groq key — prompt expansion + metadata |
 | `GEMINI_API_KEY` | Yes* | Gemini key — LLM fallback (*at least one of the two) |
-| `REPLICATE_API_TOKEN` | No | Only for `UPSCALE_BACKEND=replicate` or as fallback if local upscaling fails |
+| `REPLICATE_API_TOKEN` | No | Only for the `UPSCALE_BACKEND=replicate` rollback or as fallback if local upscaling fails |
 | `ADOBE_STOCK_SFTP_USER` | No | Adobe Stock contributor SFTP username |
 | `ADOBE_STOCK_SFTP_PASS` | No | Adobe Stock contributor SFTP password |
 | `GOOGLE_OAUTH_CLIENT_ID` | No | Google OAuth2 client ID |
@@ -160,6 +158,8 @@ Cooldown: 3 days per niche — prevents "similar content" rejection
 | Real-ESRGAN (local CPU) | $0 | $0 |
 | Groq / Gemini metadata (free tier) | $0 | $0 |
 | **Total** | **~$0.12+** | **~$3.7+** |
+
+(Monthly figures assume 3 images/day × 30 days, as before.)
 
 The report and Telegram message show the real cost of each run (`cost_tracker`: every paid
 call actually made), not this estimate.

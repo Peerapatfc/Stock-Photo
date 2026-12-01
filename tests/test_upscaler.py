@@ -1,4 +1,3 @@
-import hashlib
 import io
 import sys
 import types
@@ -30,85 +29,35 @@ def test_reduce_saturation_untouched_when_under_cap():
     assert out is img and info["factor"] == 1.0
 
 
-def test_reduce_saturation_brings_spike_case_under_cap():
-    img = _sat_image(0.185)  # spike: 18.4-18.5% vs 18% cap
+def test_reduce_saturation_brings_over_cap_image_under():
+    img = _sat_image(0.185)
     _, high0 = qc_checker._saturation_stats(img)
     assert high0 > qc_checker.MAX_HIGH_SAT_FRACTION
     out, info = upscaler.reduce_saturation(img)
     mean, high = qc_checker._saturation_stats(out)
     assert high <= qc_checker.MAX_HIGH_SAT_FRACTION - upscaler.SAT_MARGIN
-    assert upscaler.SAT_FLOOR <= info["factor"] < 1.0
-    assert info["after"] == (mean, high)
+    assert upscaler.SAT_FLOOR <= info["factor"] < 1.0 and info["after"] == (mean, high)
 
 
 def test_reduce_saturation_stops_at_floor():
     img = _sat_image(0.5, color=(255, 0, 0))  # S=255; even x0.85 leaves S≈217 > 200
-    out, info = upscaler.reduce_saturation(img)
+    _, info = upscaler.reduce_saturation(img)
     assert info["factor"] == pytest.approx(upscaler.SAT_FLOOR)
-    assert info["after"][1] > qc_checker.MAX_HIGH_SAT_FRACTION  # QC will reject; we don't over-correct
+    assert info["after"][1] > qc_checker.MAX_HIGH_SAT_FRACTION  # QC will reject; no over-correction
 
 
-def test_tiled_matches_whole_image():
-    rng = np.random.default_rng(0)
-    arr = rng.random((40, 50, 3), dtype=np.float32)
-
-    def nearest_x4(t):
-        return t.repeat(4, axis=0).repeat(4, axis=1)
-
-    out = upscaler._tiled(arr, nearest_x4, 4, tile=16, pad=4)
-    assert out.shape == (160, 200, 3)
-    np.testing.assert_array_equal(out, nearest_x4(arr))
+def _fake_local(img):
+    def run(weights, inp, outp):
+        img.save(outp, "JPEG", quality=95)
+    return run
 
 
-def test_fit_size():
-    assert upscaler._fit_size((1536, 1024), upscaler.TARGET_PIXELS) == (3072, 2048)
-    w, h = upscaler._fit_size((1024, 1024), upscaler.TARGET_PIXELS)
-    assert w * h >= 4_000_000
-
-
-def test_ensure_weights_verifies_download(monkeypatch, tmp_path):
-    payload = b"fake-weights"
-    monkeypatch.setenv("REALESRGAN_CACHE_DIR", str(tmp_path))
-    monkeypatch.setattr(upscaler, "WEIGHTS_SIZE", len(payload))
-    monkeypatch.setattr(upscaler, "WEIGHTS_SHA256", hashlib.sha256(payload).hexdigest())
-    downloads = []
-
-    def opener(data):
-        def fake_urlopen(url, timeout=None):
-            downloads.append((url, timeout))
-            return io.BytesIO(data)  # BytesIO is a context manager, like the HTTP response
-        return fake_urlopen
-
-    monkeypatch.setattr(upscaler.urllib.request, "urlopen", opener(payload))
-    path = upscaler.ensure_weights()
-    assert path.read_bytes() == payload and downloads == [(upscaler.WEIGHTS_URL, 60)]
-    upscaler.ensure_weights()
-    assert len(downloads) == 1  # cached + verified, no re-download
-
-    path.unlink()
-    monkeypatch.setattr(upscaler.urllib.request, "urlopen", opener(b"tampered!!!!"))  # same size
-    with pytest.raises(RuntimeError, match="sha256 mismatch"):
-        upscaler.ensure_weights()
-    assert not list(tmp_path.glob("*.part")) and not path.exists()
-
-    monkeypatch.setattr(upscaler.urllib.request, "urlopen", opener(b"short"))
-    with pytest.raises(RuntimeError, match="size mismatch"):
-        upscaler.ensure_weights()
-
-    def timeout(url, timeout=None):
-        raise TimeoutError("timed out")
-
-    monkeypatch.setattr(upscaler.urllib.request, "urlopen", timeout)
-    with pytest.raises(TimeoutError):
-        upscaler.ensure_weights()
-    assert not list(tmp_path.iterdir())  # fail-closed: no partial or unverified file left
-
-
-def test_upscale_local_writes_jpeg_with_stats(monkeypatch, tmp_path):
+def test_local_backend_used_when_weights_set(monkeypatch, tmp_path):
+    monkeypatch.setenv("REALESRGAN_WEIGHTS", "/w/realesr-general-x4v3.pth")
     src = tmp_path / "in.png"
     _sat_image(0.1).save(src)
-    big = _sat_image(0.185, size=(3072, 2048))
-    monkeypatch.setattr(upscaler, "_upscale_local", lambda p: big)
+    monkeypatch.setattr(upscaler, "_upscale_local", _fake_local(_sat_image(0.185, size=(3072, 2048))))
+    monkeypatch.setattr(upscaler, "_upscale_replicate", lambda *a: pytest.fail("replicate called"))
     out = upscaler.upscale(src, tmp_path / "ready" / "in.jpg")
     with Image.open(out) as im:
         assert im.format == "JPEG" and im.size == (3072, 2048)
@@ -116,30 +65,24 @@ def test_upscale_local_writes_jpeg_with_stats(monkeypatch, tmp_path):
     assert st["backend"] == "local" and st["seconds"] >= 0 and st["saturation"]["factor"] < 1.0
     notes = upscaler.review(st)
     assert notes[0].startswith("upscale local") and any("saturation reduced" in n for n in notes)
+    assert cost_tracker.counts() == {}
 
 
-def test_local_failure_falls_back_to_replicate(monkeypatch, tmp_path):
+def test_untouched_output_not_reencoded(monkeypatch, tmp_path):
+    monkeypatch.setenv("REALESRGAN_WEIGHTS", "/w")
     src = tmp_path / "in.png"
     _sat_image(0.1).save(src)
-
-    def boom(p):
-        raise ImportError("No module named 'torch'")
-
-    def fake_replicate(inp, outp):
-        _sat_image(0.1, size=(1200, 800)).save(outp, "JPEG")
-
-    monkeypatch.setattr(upscaler, "_upscale_local", boom)
-    monkeypatch.setattr(upscaler, "_upscale_replicate", fake_replicate)
-    with pytest.raises(ImportError):  # no token → no silent paid fallback, error surfaces
-        upscaler.upscale(src, tmp_path / "a.jpg")
-    monkeypatch.setenv("REPLICATE_API_TOKEN", "t")
-    upscaler.upscale(src, tmp_path / "b.jpg")
-    assert upscaler.last_stats["backend"] == "replicate"
-    assert any("used Replicate" in n for n in upscaler.review(upscaler.last_stats))
+    monkeypatch.setattr(upscaler, "_upscale_local", _fake_local(_sat_image(0.1)))
+    out = upscaler.upscale(src, tmp_path / "o.jpg")
+    before = out.read_bytes()
+    assert upscaler.last_stats["saturation"]["factor"] == 1.0
+    assert upscaler.review(upscaler.last_stats) == [f"upscale local {upscaler.last_stats['seconds']:.0f}s"]
+    assert out.read_bytes() == before
 
 
-def test_local_failure_uses_real_replicate_path_and_records_cost(monkeypatch, tmp_path):
-    """upscale() → local raises → _upscale_replicate (replicate module mocked) → cost + notes."""
+def test_local_failure_falls_back_to_replicate_only_with_token(monkeypatch, tmp_path):
+    """Local raises → real _upscale_replicate (replicate module mocked) → cost recorded + note."""
+    monkeypatch.setenv("REALESRGAN_WEIGHTS", "/w")
     src = tmp_path / "in.png"
     _sat_image(0.1).save(src)
     buf = io.BytesIO()
@@ -150,26 +93,33 @@ def test_local_failure_uses_real_replicate_path_and_records_cost(monkeypatch, tm
         runs.append(model)
         return io.BytesIO(buf.getvalue())
 
-    monkeypatch.setitem(sys.modules, "replicate", types.SimpleNamespace(run=fake_run))
-    monkeypatch.setenv("REPLICATE_API_TOKEN", "t")
-
-    def no_torch(p):
+    def no_torch(*a):
         raise ModuleNotFoundError("No module named 'torch'")
 
+    monkeypatch.setitem(sys.modules, "replicate", types.SimpleNamespace(run=fake_run))
     monkeypatch.setattr(upscaler, "_upscale_local", no_torch)
-    out = upscaler.upscale(src, tmp_path / "r.jpg")
+
+    with pytest.raises(ModuleNotFoundError):  # no token → no silent paid fallback
+        upscaler.upscale(src, tmp_path / "a.jpg")
+    assert runs == []
+
+    monkeypatch.setenv("REPLICATE_API_TOKEN", "t")
+    out = upscaler.upscale(src, tmp_path / "b.jpg")
     assert runs == [upscaler.MODEL] and out.exists()
     assert cost_tracker.counts() == {"replicate-esrgan": 1}
     st = upscaler.last_stats
     assert st["backend"] == "replicate" and "ModuleNotFoundError" in st["fallback"]
+    assert any("used Replicate" in n for n in upscaler.review(st))
 
 
-def test_replicate_backend_selected_by_env(monkeypatch, tmp_path):
-    monkeypatch.setenv("UPSCALE_BACKEND", "replicate")
+@pytest.mark.parametrize("env", [{}, {"REALESRGAN_WEIGHTS": "/w", "UPSCALE_BACKEND": "replicate"}])
+def test_replicate_when_no_weights_or_forced(monkeypatch, tmp_path, env):
+    for k, v in env.items():
+        monkeypatch.setenv(k, v)
     src = tmp_path / "in.png"
     _sat_image(0.1).save(src)
     called = []
-    monkeypatch.setattr(upscaler, "_upscale_local", lambda p: called.append("local"))
+    monkeypatch.setattr(upscaler, "_upscale_local", lambda *a: called.append("local"))
     monkeypatch.setattr(upscaler, "_upscale_replicate",
                         lambda i, o: (called.append("replicate"), _sat_image(0.1).save(o, "JPEG")))
     upscaler.upscale(src, tmp_path / "o.jpg")

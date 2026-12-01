@@ -9,7 +9,5 @@ paramiko>=3.4.0
 google-api-python-client>=2.100.0
 google-auth>=2.20.0
 httpx>=0.24
-# Local Real-ESRGAN (UPSCALE_BACKEND=local) also needs CPU-only torch + spandrel, installed
-# from the PyTorch CPU index (see README / .github/workflows/daily_pipeline.yml):
-#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
-#   pip install spandrel==0.4.2
+# Local Real-ESRGAN (REALESRGAN_WEIGHTS) also needs CPU-only torch from the PyTorch index:
+#   pip install torch --index-url https://download.pytorch.org/whl/cpu

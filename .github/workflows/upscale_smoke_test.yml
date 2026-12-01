@@ -8,10 +8,7 @@ on:
 jobs:
   upscale:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
-    env:
-      UPSCALE_BACKEND: local
-      REALESRGAN_CACHE_DIR: .cache/realesrgan
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
@@ -19,17 +16,17 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Install dependencies (CPU-only torch + spandrel)
+      - name: Install dependencies (CPU-only torch)
         run: |
           pip install pillow numpy replicate
-          pip install torch==2.15.0 torchvision==0.29.1 --index-url https://download.pytorch.org/whl/cpu
-          pip install spandrel==0.4.2
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
 
-      - name: Cache Real-ESRGAN weights
-        uses: actions/cache@v4
-        with:
-          path: .cache/realesrgan
-          key: realesrgan-x4plus-4fa0d389
+      - name: Download realesr-general-x4v3 weights
+        run: |
+          mkdir -p "$HOME/weights"
+          curl -sSL -o "$HOME/weights/realesr-general-x4v3.pth" https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesr-general-x4v3.pth
+          ls -l "$HOME/weights"
+          echo "REALESRGAN_WEIGHTS=$HOME/weights/realesr-general-x4v3.pth" >> "$GITHUB_ENV"
 
       - name: Upscale a synthetic 1536x1024 image
         run: |
@@ -56,5 +53,4 @@ jobs:
           with Image.open(out) as o:
               print("output size:", o.size)
               assert o.size == (3072, 2048), o.size
-          print("stats:", upscaler.last_stats)
           EOF

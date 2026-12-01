@@ -36,7 +36,7 @@ def _check_llm() -> tuple[bool, str]:
 
 
 def _check_replicate() -> tuple[bool, str]:
-    if os.environ.get("UPSCALE_BACKEND", "local").strip().lower() != "replicate":
+    if os.environ.get("REALESRGAN_WEIGHTS") and os.environ.get("UPSCALE_BACKEND", "").strip().lower() != "replicate":
         return True, "not needed (local Real-ESRGAN)"
     token = os.environ.get("REPLICATE_API_TOKEN", "")
     if not token:
