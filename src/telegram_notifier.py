@@ -77,7 +77,7 @@ def _build_caption(
         f"<b>📸 Stock Photo Pipeline — {html.escape(today_str)}</b>",
         "",
         f"✅ Generated: {len(ok)}",
-        f"💰 Cost: ${cost_tracker.total(counts):.3f} ({html.escape(_cap(cost_tracker.breakdown(counts), 120))})",
+        f"💰 Cost: {html.escape(_cap(cost_tracker.summary(counts), 130))}",
     ]
     if drive_link:
         lines.append(f'📁 <a href="{html.escape(drive_link, quote=True)}">Open in Drive</a>')

@@ -22,7 +22,7 @@ permissions:
 jobs:
   generate:
     runs-on: ubuntu-latest
-    # Local general-x4v3 at full 1536x1024 input: ~20 s/image on a 4-thread Mac; runner unmeasured.
+    # Local general-x4v3 on FLUX 1024x1024 input: ~15-19 s/image on a Mac; runner unmeasured.
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -48,16 +48,30 @@ jobs:
           key: realesr-general-x4v3-v0.2.5.0-8dc7edb9
 
       # Upstream publishes no checksum; sha256 pinned from a real download of the URL below.
-      - name: Install Real-ESRGAN general-x4v3 (CPU torch, free alternative to Replicate)
+      # The GitHub release download can fail transiently (seen: "curl: (22) ... error: 618") even
+      # though the URL is fine, so retry the whole download with backoff before failing the run.
+      - name: Install Real-ESRGAN general-x4v3 (CPU torch, local upscaler)
         run: |
           pip install numpy
           pip install torch --index-url https://download.pytorch.org/whl/cpu
           mkdir -p "$HOME/weights"
           W="$HOME/weights/realesr-general-x4v3.pth"
+          URL=https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesr-general-x4v3.pth
           SHA=8dc7edb9ac80ccdc30c3a5dca6616509367f05fbc184ad95b731f05bece96292
-          if ! echo "$SHA  $W" | sha256sum -c --status 2>/dev/null; then
-            curl -fsSL --retry 3 --max-time 120 -o "$W.part" https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesr-general-x4v3.pth
-            echo "$SHA  $W.part" | sha256sum -c -
+          if echo "$SHA  $W" | sha256sum -c --status 2>/dev/null; then
+            echo "weights restored from cache"
+          else
+            ok=""
+            for i in 1 2 3 4 5; do
+              rm -f "$W.part"
+              if curl -fsSL --retry 3 --retry-all-errors --retry-delay 5 --connect-timeout 30 --max-time 180 \
+                   -o "$W.part" "$URL" && echo "$SHA  $W.part" | sha256sum -c -; then
+                ok=1; break
+              fi
+              echo "weights download attempt $i failed; retrying in $((i * 15))s"
+              sleep $((i * 15))
+            done
+            [ -n "$ok" ] || { echo "::error::Real-ESRGAN weights download failed after 5 attempts"; exit 1; }
             mv "$W.part" "$W"
           fi
           echo "REALESRGAN_WEIGHTS=$W" >> "$GITHUB_ENV"
@@ -67,12 +81,12 @@ jobs:
           # Both are empty on scheduled runs → identical behaviour to before.
           DAILY_QUOTA_OVERRIDE: ${{ inputs.quota }}
           SKIP_SFTP_UPLOAD: ${{ inputs.skip_upload }}
+          # Everything below is free tier: Cloudflare Workers AI FLUX (images), Groq → Gemini (text).
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           METADATA_PROVIDER: groq
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          # Optional: only used with UPSCALE_BACKEND=replicate (rollback) or if local upscaling fails.
-          REPLICATE_API_TOKEN: ${{ secrets.REPLICATE_API_TOKEN }}
           ADOBE_STOCK_SFTP_USER: ${{ secrets.ADOBE_STOCK_SFTP_USER }}
           ADOBE_STOCK_SFTP_PASS: ${{ secrets.ADOBE_STOCK_SFTP_PASS }}
           GOOGLE_OAUTH_CLIENT_ID: ${{ secrets.GOOGLE_OAUTH_CLIENT_ID }}

@@ -1,7 +1,3 @@
-import io
-import sys
-import types
-
 import numpy as np
 import pytest
 from PIL import Image
@@ -54,18 +50,17 @@ def _fake_local(img):
 
 def test_local_backend_used_when_weights_set(monkeypatch, tmp_path):
     monkeypatch.setenv("REALESRGAN_WEIGHTS", "/w/realesr-general-x4v3.pth")
-    src = tmp_path / "in.png"
-    _sat_image(0.1).save(src)
-    monkeypatch.setattr(upscaler, "_upscale_local", _fake_local(_sat_image(0.185, size=(3072, 2048))))
-    monkeypatch.setattr(upscaler, "_upscale_replicate", lambda *a: pytest.fail("replicate called"))
+    src = tmp_path / "in.jpg"
+    _sat_image(0.1, size=(256, 256)).save(src)
+    monkeypatch.setattr(upscaler, "_upscale_local", _fake_local(_sat_image(0.185, size=(1024, 1024))))
     out = upscaler.upscale(src, tmp_path / "ready" / "in.jpg")
     with Image.open(out) as im:
-        assert im.format == "JPEG" and im.size == (3072, 2048)
+        assert im.format == "JPEG" and im.size == (1024, 1024)
     st = upscaler.last_stats
     assert st["backend"] == "local" and st["seconds"] >= 0 and st["saturation"]["factor"] < 1.0
     notes = upscaler.review(st)
     assert notes[0].startswith("upscale local") and any("saturation reduced" in n for n in notes)
-    assert cost_tracker.counts() == {}
+    assert cost_tracker._upscale_seconds == pytest.approx(st["seconds"])
 
 
 def test_untouched_output_not_reencoded(monkeypatch, tmp_path):
@@ -80,50 +75,33 @@ def test_untouched_output_not_reencoded(monkeypatch, tmp_path):
     assert out.read_bytes() == before
 
 
-def test_local_failure_falls_back_to_replicate_only_with_token(monkeypatch, tmp_path):
-    """Local raises → real _upscale_replicate (replicate module mocked) → cost recorded + note."""
+def test_long_side_downscales_keeping_aspect(monkeypatch, tmp_path):
     monkeypatch.setenv("REALESRGAN_WEIGHTS", "/w")
+    src = tmp_path / "in.jpg"
+    _sat_image(0.1, size=(256, 256)).save(src)
+    monkeypatch.setattr(upscaler, "_upscale_local", _fake_local(_sat_image(0.1, size=(1024, 1024))))
+    out = upscaler.upscale(src, tmp_path / "o.jpg", long_side=640)
+    with Image.open(out) as im:
+        assert im.size == (640, 640)
+    assert upscaler.last_stats["size"] == (640, 640)
+    upscaler.upscale(src, tmp_path / "p.jpg", long_side=4096)  # never upscales with LANCZOS
+    assert upscaler.last_stats["size"] == (1024, 1024)
+
+
+def test_no_weights_is_an_error_not_a_paid_fallback(tmp_path):
     src = tmp_path / "in.png"
     _sat_image(0.1).save(src)
-    buf = io.BytesIO()
-    _sat_image(0.1, size=(1200, 800)).save(buf, "JPEG")
-    runs = []
-
-    def fake_run(model, input):
-        runs.append(model)
-        return io.BytesIO(buf.getvalue())
-
-    def no_torch(*a):
-        raise ModuleNotFoundError("No module named 'torch'")
-
-    monkeypatch.setitem(sys.modules, "replicate", types.SimpleNamespace(run=fake_run))
-    monkeypatch.setattr(upscaler, "_upscale_local", no_torch)
-
-    with pytest.raises(ModuleNotFoundError):  # no token → no silent paid fallback
-        upscaler.upscale(src, tmp_path / "a.jpg")
-    assert runs == []
-
-    monkeypatch.setenv("REPLICATE_API_TOKEN", "t")
-    out = upscaler.upscale(src, tmp_path / "b.jpg")
-    assert runs == [upscaler.MODEL] and out.exists()
-    assert cost_tracker.counts() == {"replicate-esrgan": 1}
-    st = upscaler.last_stats
-    assert st["backend"] == "replicate" and "ModuleNotFoundError" in st["fallback"]
-    assert any("used Replicate" in n for n in upscaler.review(st))
+    with pytest.raises(RuntimeError, match="REALESRGAN_WEIGHTS"):
+        upscaler.upscale(src, tmp_path / "o.jpg")
+    assert not hasattr(upscaler, "_upscale_replicate")
 
 
-@pytest.mark.parametrize("env", [{}, {"REALESRGAN_WEIGHTS": "/w", "UPSCALE_BACKEND": "replicate"}])
-def test_replicate_when_no_weights_or_forced(monkeypatch, tmp_path, env):
-    for k, v in env.items():
-        monkeypatch.setenv(k, v)
-    src = tmp_path / "in.png"
-    _sat_image(0.1).save(src)
-    called = []
-    monkeypatch.setattr(upscaler, "_upscale_local", lambda *a: called.append("local"))
-    monkeypatch.setattr(upscaler, "_upscale_replicate",
-                        lambda i, o: (called.append("replicate"), _sat_image(0.1).save(o, "JPEG")))
-    upscaler.upscale(src, tmp_path / "o.jpg")
-    assert called == ["replicate"] and "fallback" not in upscaler.last_stats
+def test_post_upscale_qc_normalizes_square_images(tmp_path):
+    rng = np.random.default_rng(0)
+    img = Image.fromarray(rng.integers(60, 200, (2048, 2048, 3), dtype=np.uint8))
+    p = tmp_path / "sq.jpg"
+    img.save(p, "JPEG", quality=95)
+    assert qc_checker.check_post_upscale(p, tmp_path / "rej"), qc_checker.last_reason
 
 
 def test_qc_reason_recorded(tmp_path):

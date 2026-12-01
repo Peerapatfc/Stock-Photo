@@ -1,7 +1,11 @@
+"""Local CPU Real-ESRGAN (realesr-general-x4v3, free). FLUX 1024x1024 -> 4096x4096 (16.8 MP).
+
+Needs REALESRGAN_WEIGHTS pointing at realesr-general-x4v3.pth and CPU torch. A real model
+upscale, not LANCZOS: Adobe Stock rejects crude interpolation.
+"""
 import logging
 import os
 import time
-import urllib.request
 from pathlib import Path
 
 from PIL import Image
@@ -10,8 +14,7 @@ from . import cost_tracker
 
 log = logging.getLogger(__name__)
 
-MODEL = "nightmareai/real-esrgan:42fed1c4974146d4d2414e2be2c5277c7fcf05fcc3a73abf41610695738c1d7b"
-TARGET_SIZE = (3072, 2048)  # 2x of the 1536x1024 source
+SCALE = 4
 TILE = 512
 TILE_PAD = 16
 
@@ -64,7 +67,7 @@ def _upscale_local(weights: str, input_path: Path, output_path: Path) -> None:
         arr = np.asarray(im.convert("RGB"), dtype=np.float32) / 255.0
     x = torch.from_numpy(arr).permute(2, 0, 1).unsqueeze(0)
     _, _, h, w = x.shape
-    scale = 4
+    scale = SCALE
     out = torch.zeros(1, 3, h * scale, w * scale)
 
     with torch.no_grad():
@@ -81,27 +84,7 @@ def _upscale_local(weights: str, input_path: Path, output_path: Path) -> None:
 
     res = (out.squeeze(0).clamp_(0, 1).permute(1, 2, 0).numpy() * 255.0).round().astype(np.uint8)
     img = Image.fromarray(res)
-    if img.size != TARGET_SIZE:
-        img = img.resize(TARGET_SIZE, Image.LANCZOS)  # downscale from 4x, not an upscale
     img.save(output_path, "JPEG", quality=95, subsampling=0)
-
-
-def _upscale_replicate(input_path: Path, output_path: Path) -> None:
-    import replicate
-
-    with open(input_path, "rb") as f:
-        output = replicate.run(
-            MODEL,
-            input={"image": f, "scale": 4, "face_enhance": False},
-        )
-    cost_tracker.record("replicate-esrgan")
-
-    if hasattr(output, "read"):
-        img_bytes = output.read()
-    else:
-        with urllib.request.urlopen(str(output)) as resp:
-            img_bytes = resp.read()
-    output_path.write_bytes(img_bytes)
 
 
 # ---------------------------------------------------------------- saturation guard
@@ -146,7 +129,7 @@ def reduce_saturation(img: Image.Image) -> tuple[Image.Image, dict]:
 
 
 # ---------------------------------------------------------------- entry point
-last_stats: dict = {}  # filled by upscale(): backend, seconds, saturation, fallback
+last_stats: dict = {}  # filled by upscale(): backend, seconds, saturation, size
 
 
 def review(stats: dict) -> list[str]:
@@ -154,8 +137,6 @@ def review(stats: dict) -> list[str]:
     notes = []
     if "seconds" in stats:
         notes.append(f"upscale {stats.get('backend')} {stats['seconds']:.0f}s")
-    if stats.get("fallback"):
-        notes.append(stats["fallback"])
     sat = stats.get("saturation") or {}
     if sat.get("factor", 1.0) < 1.0:
         notes.append(
@@ -164,35 +145,35 @@ def review(stats: dict) -> list[str]:
     return notes
 
 
-def upscale(input_path: Path, output_path: Path) -> Path:
+def upscale(input_path: Path, output_path: Path, long_side: int | None = None) -> Path:
+    """x4 Real-ESRGAN, then optionally LANCZOS *down* to `long_side` px (settings.yaml upscale_long_side).
+    At 100% the raw x4 output of a 1 MP FLUX image looks painterly; a smaller final size hides that
+    while staying above Adobe's 4 MP minimum (2048x2048 = 4.2 MP)."""
     global last_stats
     output_path.parent.mkdir(parents=True, exist_ok=True)
     t0 = time.monotonic()
 
     weights = _weights_path()
-    use_local = bool(weights) and os.environ.get("UPSCALE_BACKEND", "").strip().lower() != "replicate"
-    stats: dict = {"backend": "local" if use_local else "replicate"}
+    stats: dict = {"backend": "local"}
     last_stats = stats
-    if use_local:
-        log.info(f"Upscaling {input_path.name} via local Real-ESRGAN general-x4v3 (CPU)...")
-        try:
-            _upscale_local(weights, input_path, output_path)
-        except Exception as e:
-            if not os.environ.get("REPLICATE_API_TOKEN"):
-                raise
-            log.error(f"Local upscale failed ({e}) — falling back to Replicate", exc_info=True)
-            stats.update(backend="replicate", fallback=f"local upscale failed ({type(e).__name__}); used Replicate")
-            use_local = False
-    if not use_local:
-        log.info(f"Upscaling {input_path.name} via Real-ESRGAN (Replicate)...")
-        _upscale_replicate(input_path, output_path)
+    if not weights:
+        raise RuntimeError("REALESRGAN_WEIGHTS not set — cannot upscale (local Real-ESRGAN is the only backend)")
+    log.info(f"Upscaling {input_path.name} via local Real-ESRGAN general-x4v3 (CPU)...")
+    _upscale_local(weights, input_path, output_path)
 
     with Image.open(output_path) as im:
         img = im.convert("RGB")
+    changed = False
+    if long_side and max(img.size) > long_side:
+        k = long_side / max(img.size)
+        img = img.resize((round(img.width * k), round(img.height * k)), Image.LANCZOS)  # a downscale
+        changed = True
     img, stats["saturation"] = reduce_saturation(img)
-    if stats["saturation"]["factor"] < 1.0:
+    if changed or stats["saturation"]["factor"] < 1.0:
         img.save(output_path, "JPEG", quality=95, subsampling=0)
     stats["seconds"] = time.monotonic() - t0
+    stats["size"] = img.size
+    cost_tracker.record_upscale(stats["seconds"])
 
     log.info(
         f"Upscaled → {output_path.name} {img.size[0]}x{img.size[1]} "

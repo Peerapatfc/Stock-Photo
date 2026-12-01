@@ -1,7 +1,7 @@
 name: Upscale Smoke Test
 
 # Manual only. Checks that local Real-ESRGAN works on a GPU-less runner and times it,
-# without calling OpenAI.
+# without calling any image API.
 on:
   workflow_dispatch:
 
@@ -18,17 +18,18 @@ jobs:
 
       - name: Install dependencies (CPU-only torch)
         run: |
-          pip install pillow numpy replicate
+          pip install pillow numpy
           pip install torch --index-url https://download.pytorch.org/whl/cpu
 
       - name: Download realesr-general-x4v3 weights
         run: |
           mkdir -p "$HOME/weights"
-          curl -sSL -o "$HOME/weights/realesr-general-x4v3.pth" https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesr-general-x4v3.pth
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o "$HOME/weights/realesr-general-x4v3.pth" https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/realesr-general-x4v3.pth
+          echo "8dc7edb9ac80ccdc30c3a5dca6616509367f05fbc184ad95b731f05bece96292  $HOME/weights/realesr-general-x4v3.pth" | sha256sum -c -
           ls -l "$HOME/weights"
           echo "REALESRGAN_WEIGHTS=$HOME/weights/realesr-general-x4v3.pth" >> "$GITHUB_ENV"
 
-      - name: Upscale a synthetic 1536x1024 image
+      - name: Upscale a synthetic 1024x1024 image (FLUX size)
         run: |
           python - <<'EOF'
           import random, sys, time
@@ -38,10 +39,10 @@ jobs:
           from src import upscaler
 
           random.seed(1)
-          img = Image.new("RGB", (1536, 1024), (200, 195, 185))
+          img = Image.new("RGB", (1024, 1024), (200, 195, 185))
           d = ImageDraw.Draw(img)
           for _ in range(400):
-              x, y = random.randrange(1536), random.randrange(1024)
+              x, y = random.randrange(1024), random.randrange(1024)
               r = random.randrange(10, 90)
               d.ellipse([x, y, x + r, y + r], fill=tuple(random.randrange(60, 230) for _ in range(3)))
           img = img.filter(ImageFilter.GaussianBlur(1.2))
@@ -52,5 +53,5 @@ jobs:
           print(f"upscale seconds: {time.time() - t:.1f}")
           with Image.open(out) as o:
               print("output size:", o.size)
-              assert o.size == (3072, 2048), o.size
+              assert o.size == (4096, 4096), o.size
           EOF

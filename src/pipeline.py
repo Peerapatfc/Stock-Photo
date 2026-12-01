@@ -40,8 +40,15 @@ def run_pipeline() -> None:
     today = date.today()
     today_str = today.isoformat()
 
+    if not image_generator.creds_available():
+        raise SystemExit(
+            "CLOUDFLARE_ACCOUNT_ID/CLOUDFLARE_API_TOKEN not set — no free image generation available, stopping."
+        )
+
     cost_tracker.reset()
     notes = ReviewNotes()
+    # FLUX can draw pseudo-text, signatures or malformed objects that pixel QC can't see.
+    notes.add_run("FLUX output: glance at each image for text/signature artifacts or malformed objects before it sells")
 
     quota = settings.get("daily_quota", 3)
     # Manual (workflow_dispatch) runs set DAILY_QUOTA_OVERRIDE. They are capped at the configured
@@ -115,7 +122,7 @@ def run_pipeline() -> None:
 
             ready_path = ready_dir / (raw_path.stem + ".jpg")
             try:
-                upscaler.upscale(raw_path, ready_path)
+                upscaler.upscale(raw_path, ready_path, settings.get("upscale_long_side"))
             finally:
                 for n in upscaler.review(upscaler.last_stats):
                     notes.add(label, n)

@@ -1,10 +1,9 @@
-openai>=1.30.0
+openai>=1.30.0  # client for Groq/Gemini OpenAI-compatible endpoints (no OpenAI API calls)
 pillow>=10.0.0
 numpy>=1.24
 pyyaml>=6.0
 python-dotenv>=1.0.0
 tenacity>=8.2.0
-replicate>=0.25.0
 paramiko>=3.4.0
 google-api-python-client>=2.100.0
 google-auth>=2.20.0

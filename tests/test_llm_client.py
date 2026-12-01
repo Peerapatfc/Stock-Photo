@@ -60,7 +60,7 @@ def test_groq_default_success_and_params(monkeypatch, clients):
     assert call["response_format"] == {"type": "json_object"}
     assert call["max_completion_tokens"] >= 700
     assert call["extra_body"] == {"reasoning_effort": "low"}
-    assert cost_tracker.total() == 0.0
+    assert cost_tracker.counts() == {"groq-chat": 1}
 
 
 def test_retries_429_and_5xx_then_succeeds(monkeypatch, clients):
@@ -135,15 +135,14 @@ def test_fallback_none_and_missing_keys(monkeypatch):
         llm_client.chat(MSG)
 
 
-def test_openai_rollback_records_cost(monkeypatch, clients):
-    monkeypatch.setenv("METADATA_PROVIDER", "openai")
+def test_openai_provider_removed(monkeypatch):
+    """No paid OpenAI path: METADATA_PROVIDER=openai falls back to the free chain, OPENAI_API_KEY is ignored."""
     monkeypatch.setenv("OPENAI_API_KEY", "z")
-    assert llm_client.provider_chain() == ["openai"]
-    clients["openai"] = FakeClient(["x"])
-    out = llm_client.chat(MSG, max_tokens=300)
-    assert out.provider == "openai"
-    assert clients["openai"].calls[0]["max_tokens"] == 300
-    assert cost_tracker.counts() == {"openai-chat": 1}
+    assert "openai" not in llm_client.PROVIDERS
+    monkeypatch.setenv("METADATA_PROVIDER", "openai")
+    assert llm_client.provider_chain() == []
+    monkeypatch.setenv("GROQ_API_KEY", "x")
+    assert llm_client.provider_chain() == ["groq"]
 
 
 def test_empty_content_is_retried(monkeypatch, clients):
@@ -172,19 +171,20 @@ def test_any_api_error_falls_back(monkeypatch, clients, exc):
     assert out.fallback_note().startswith("gemini (groq: ")
 
 
-def test_openai_is_last_resort(monkeypatch, clients):
+def test_free_chain_groq_then_gemini_only(monkeypatch, clients):
     for k in ("GROQ_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY"):
         monkeypatch.setenv(k, "k")
-    assert llm_client.provider_chain() == ["groq", "gemini", "openai"]
+    assert llm_client.provider_chain() == ["groq", "gemini"]
     clients["groq"] = FakeClient([_status(openai.AuthenticationError, 401)])
     clients["gemini"] = FakeClient([rate_limit("quota exceeded: GenerateRequestsPerDayPerProjectPerModel")])
-    clients["openai"] = FakeClient(["paid answer"])
-    out = llm_client.chat(MSG)
-    assert out.provider == "openai"
-    assert out.fallback_note() == "openai (groq: AuthenticationError, gemini: daily quota)"
-    assert cost_tracker.counts() == {"openai-chat": 1}
+    with pytest.raises(openai.RateLimitError):  # nothing paid to fall back to
+        llm_client.chat(MSG)
     monkeypatch.setenv("GROQ_FALLBACK", "gemini")
-    assert llm_client.provider_chain() == ["gemini", "openai"]
+    assert llm_client.provider_chain() == ["gemini"]
+    monkeypatch.setenv("GROQ_FALLBACK", "none")
+    assert llm_client.provider_chain() == ["groq"]
+    monkeypatch.setenv("METADATA_PROVIDER", "gemini")
+    assert llm_client.provider_chain() == ["gemini"]
 
 
 def test_gemini_model_from_env(monkeypatch, clients):

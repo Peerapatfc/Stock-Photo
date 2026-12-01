@@ -8,19 +8,12 @@ import urllib.request
 log = logging.getLogger(__name__)
 
 
-def _check_openai() -> tuple[bool, str]:
-    key = os.environ.get("OPENAI_API_KEY", "")
-    if not key:
-        return False, "OPENAI_API_KEY not set"
-    try:
-        from openai import AuthenticationError, OpenAI
-        client = OpenAI(api_key=key)
-        client.models.list()
-        return True, "OK"
-    except AuthenticationError:
-        return False, "OPENAI_API_KEY invalid (401)"
-    except Exception as e:
-        return False, f"OPENAI_API_KEY check failed: {e}"
+def _check_image_gen() -> tuple[bool, str]:
+    """Key presence only — a test generation would spend free-tier neurons."""
+    missing = [k for k in ("CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN") if not os.environ.get(k)]
+    if missing:
+        return False, f"not set: {', '.join(missing)} — no free image generation possible"
+    return True, "Cloudflare FLUX.1 schnell credentials set"
 
 
 def _check_llm() -> tuple[bool, str]:
@@ -30,30 +23,16 @@ def _check_llm() -> tuple[bool, str]:
     chain = provider_chain()
     if not chain:
         return False, "no key for METADATA_PROVIDER chain (set GROQ_API_KEY and/or GEMINI_API_KEY)"
-    if chain == ["openai"] and os.environ.get("METADATA_PROVIDER", "groq").strip().lower() != "openai":
-        log.warning("[token_check] GROQ_API_KEY/GEMINI_API_KEY not set — metadata will use paid gpt-4o-mini")
     return True, "providers: " + " → ".join(chain)
 
 
-def _check_replicate() -> tuple[bool, str]:
-    if os.environ.get("REALESRGAN_WEIGHTS") and os.environ.get("UPSCALE_BACKEND", "").strip().lower() != "replicate":
-        return True, "not needed (local Real-ESRGAN)"
-    token = os.environ.get("REPLICATE_API_TOKEN", "")
-    if not token:
-        return False, "REPLICATE_API_TOKEN not set"
-    try:
-        req = urllib.request.Request(
-            "https://api.replicate.com/v1/account",
-            headers={"Authorization": f"Bearer {token}"},
-        )
-        with urllib.request.urlopen(req, timeout=10):
-            return True, "OK"
-    except urllib.error.HTTPError as e:
-        if e.code == 401:
-            return False, "REPLICATE_API_TOKEN invalid (401)"
-        return False, f"Replicate check returned {e.code}"
-    except Exception as e:
-        return False, f"REPLICATE_API_TOKEN check failed: {e}"
+def _check_upscaler() -> tuple[bool, str]:
+    weights = os.environ.get("REALESRGAN_WEIGHTS", "")
+    if not weights:
+        return False, "REALESRGAN_WEIGHTS not set (path to realesr-general-x4v3.pth)"
+    if not os.path.isfile(weights):
+        return False, f"REALESRGAN_WEIGHTS file not found: {weights}"
+    return True, "local Real-ESRGAN general-x4v3"
 
 
 def _check_google_drive() -> tuple[bool, str]:
@@ -115,9 +94,9 @@ def _check_telegram() -> tuple[bool, str]:
 def run_checks() -> bool:
     """Check API tokens. Required tokens failure = abort. Optional = warn only."""
     required = [
-        ("OpenAI", _check_openai),
+        ("Image generation", _check_image_gen),
         ("LLM (metadata)", _check_llm),
-        ("Replicate", _check_replicate),
+        ("Upscaler", _check_upscaler),
     ]
     optional = [
         ("Google Drive", _check_google_drive),

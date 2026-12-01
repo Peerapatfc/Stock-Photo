@@ -4,17 +4,26 @@ from src import cost_tracker, report, telegram_notifier
 from src.review_notes import ReviewNotes
 
 
-def test_cost_tracker_counts_real_calls():
-    cost_tracker.record("gpt-image-2", 4)  # incl. QC-rejected images
-    cost_tracker.record("replicate-esrgan")
+def test_usage_tracker_is_free_and_counts_neurons():
+    cost_tracker.record("cloudflare-flux", 4)  # incl. QC-rejected images
     cost_tracker.record("groq-chat", 6)
-    assert cost_tracker.total() == pytest.approx(4 * 0.041 + 0.003)
-    b = cost_tracker.breakdown()
-    assert "gpt-image-2 x4 $0.164" in b and "replicate-esrgan x1" in b and "groq" not in b
+    cost_tracker.record("gemini-chat")
+    cost_tracker.record_upscale(150.4)
+    cost_tracker.record_upscale(160.0)
+    assert cost_tracker.neurons() == 4 * cost_tracker.NEURONS_PER_IMAGE == 384
+    assert cost_tracker.counts() == {"cloudflare-flux": 4, "groq-chat": 6, "gemini-chat": 1, "upscale-seconds": 310}
+    assert cost_tracker.summary() == "$0.00 (FLUX x4 ~384/10000 neurons (3.8%), groq x6, gemini x1, upscale 310s)"
     cost_tracker.reset()
-    assert cost_tracker.total() == 0 and cost_tracker.breakdown() == "no paid calls"
-    with pytest.raises(KeyError):
-        cost_tracker.record("unknown")
+    assert cost_tracker.counts() == {} and cost_tracker.summary().startswith("$0.00 (FLUX x0 ~0/10000")
+    for paid in ("gpt-image-2", "replicate-esrgan", "openai-chat", "unknown"):
+        with pytest.raises(KeyError):
+            cost_tracker.record(paid)
+
+
+def test_neuron_budget_for_a_full_run():
+    """quota 3 + spare 1, every image regenerated once after an NSFW soften-retry: still far under 10k/day."""
+    cost_tracker.record("cloudflare-flux", 8)
+    assert cost_tracker.neurons() / cost_tracker.CLOUDFLARE_DAILY_NEURONS < 0.1
 
 
 def _notes() -> ReviewNotes:
@@ -38,10 +47,10 @@ def test_review_notes_text_and_html():
 
 
 def test_report_uses_tracker_and_notes(tmp_path):
-    cost_tracker.record("gpt-image-2", 2)
+    cost_tracker.record("cloudflare-flux", 2)
     results = {"ok": ["a.jpg"], "failed": [{"niche": "N", "error": "QC failed: too soft"}]}
     text = report.build_text(results, "2026-12-01", _notes())
-    assert "Cost      : $0.082 (gpt-image-2 x2 $0.082)" in text
+    assert "Cost      : $0.00 (FLUX x2 ~192/10000 neurons (1.9%))" in text
     assert "FAIL [N]: QC failed: too soft" in text and "Review notes:" in text
     log = tmp_path / "logs" / "pipeline.log"
     report.write(results, log, _notes())
@@ -60,10 +69,10 @@ def _html_ok(text: str) -> bool:
 
 
 def test_telegram_caption_order_and_caps():
-    cost_tracker.record("gpt-image-2", 3)
+    cost_tracker.record("cloudflare-flux", 3)
     results = {"ok": ["a"], "failed": [{"niche": "N<1>", "error": "x" * 500}]}
     cap = telegram_notifier._build_caption(results, "2026-12-01", "https://drive/x?a=1&b=2")
-    assert "$0.123" in cap and "N&lt;1&gt;" in cap
+    assert "Cost: $0.00 (FLUX x3 ~288/10000 neurons" in cap and "N&lt;1&gt;" in cap
     assert 'href="https://drive/x?a=1&amp;b=2"' in cap
     assert cap.index("Open in Drive") < cap.index("Failed")  # link survives any failure truncation
     fail_line = [l for l in cap.splitlines() if l.startswith("• ")][0]
@@ -99,7 +108,7 @@ def test_review_notes_html_limit():
 
 
 def test_plan_messages_split_and_limits():
-    cost_tracker.record("gpt-image-2", 3)
+    cost_tracker.record("cloudflare-flux", 3)
     cap = telegram_notifier._build_caption({"ok": ["a"], "failed": []}, "d", None)
     small = _notes()
     assert telegram_notifier.plan_messages(cap, small, has_photo=True) == [
