@@ -65,9 +65,9 @@ def _api_url(method: str) -> str:
 
 
 def _build_caption(
-    results: dict, today_str: str, drive_link: str | None, counts: dict | None = None, limit: int = CAPTION_LIMIT
+    results: dict, today_str: str, counts: dict | None = None, limit: int = CAPTION_LIMIT
 ) -> str:
-    """Header, cost and Drive link first; failure lines (plain text capped at FAIL_LINE_MAX, then
+    """Header and cost first; failure lines (plain text capped at FAIL_LINE_MAX, then
     escaped) are dropped whole from the end if the caption would exceed `limit`."""
     ok = results.get("ok", [])
     failed = results.get("failed", [])
@@ -77,10 +77,8 @@ def _build_caption(
         f"<b>📸 Stock Photo Pipeline — {html.escape(today_str)}</b>",
         "",
         f"✅ Generated: {len(ok)}",
-        f"💰 Cost: ${cost_tracker.total(counts):.3f} ({html.escape(_cap(cost_tracker.breakdown(counts), 120))})",
+        f"💰 Cost: {html.escape(_cap(cost_tracker.summary(counts), 130))}",
     ]
-    if drive_link:
-        lines.append(f'📁 <a href="{html.escape(drive_link, quote=True)}">Open in Drive</a>')
 
     if failed:
         lines.append(f"❌ Failed: {len(failed)}")
@@ -154,7 +152,7 @@ def _send(kind: str, chat_id: str, sample: Path | None, text: str) -> None:
 
 
 def send_report(
-    results: dict, today_str: str, drive_link: str | None = None, notes: ReviewNotes | None = None
+    results: dict, today_str: str, notes: ReviewNotes | None = None
 ) -> None:
     """Send pipeline summary (+ review notes) to Telegram. Skip gracefully if creds not set."""
     if not creds_available():
@@ -162,7 +160,7 @@ def send_report(
         return
 
     chat_id = os.environ["TELEGRAM_CHAT_ID"]
-    caption = _build_caption(results, today_str, drive_link)
+    caption = _build_caption(results, today_str)
 
     ok_paths = results.get("ok", [])
     sample = Path(ok_paths[0]) if ok_paths else None

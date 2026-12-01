@@ -17,14 +17,13 @@ def build_text(results: dict, today: str, notes: ReviewNotes | None = None, coun
         f"\n[{today}] Pipeline complete",
         f"  Succeeded : {len(ok)}",
         f"  Failed    : {len(failed)}",
-        f"  Cost      : ${cost_tracker.total(counts):.3f} ({cost_tracker.breakdown(counts)})",
+        f"  Cost      : {cost_tracker.summary(counts)}",
     ]
 
     for f in failed:
         lines.append(f"  FAIL [{f['niche']}]: {f['error']}")
 
-    if notes:
-        lines.append(notes.format_text())
+    lines.append((notes or ReviewNotes()).format_text())
 
     return "\n".join(lines)
 

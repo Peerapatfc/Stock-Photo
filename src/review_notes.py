@@ -28,7 +28,7 @@ class ReviewNotes:
 
     def format_text(self) -> str:
         if not self:
-            return ""
+            return "Review notes: none"
         return "Review notes:\n" + "\n".join(f"  {l}" for l in self.lines())
 
     def format_html(self, limit: int | None = None) -> str:

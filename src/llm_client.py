@@ -1,10 +1,13 @@
-"""Text LLM calls (prompt expansion + metadata) over OpenAI-compatible endpoints.
+"""Text LLM calls (prompt expansion + metadata) over OpenAI-compatible endpoints (free tiers only).
+
+The `openai` package is used only as an HTTP client for Groq's and Gemini's OpenAI-compatible APIs;
+no OpenAI (paid) endpoint is ever called.
 
 Provider selection (env):
-  METADATA_PROVIDER = groq (default) | openai      — openai = rollback to gpt-4o-mini (paid)
+  METADATA_PROVIDER = groq (default) | gemini
   GROQ_FALLBACK     = auto (default) | gemini | none
-      auto   : Groq → Gemini → OpenAI gpt-4o-mini (paid, last resort)
-      gemini : skip Groq: Gemini → OpenAI (e.g. Groq org quota exhausted)
+      auto   : Groq → Gemini
+      gemini : skip Groq, Gemini only (e.g. Groq org quota exhausted)
       none   : Groq only, never fall back
   GEMINI_MODEL      = Gemini model id (default gemini-3.5-flash-lite — not verified live)
 Providers whose API key is not set are skipped.
@@ -47,16 +50,6 @@ PROVIDERS = {
         "extra_body": None,
         "min_tokens": 4096,  # leave room for thinking tokens
         "cost_item": "gemini-chat",
-    },
-    "openai": {
-        "base_url": None,
-        "key_env": "OPENAI_API_KEY",
-        "model_env": "OPENAI_TEXT_MODEL",
-        "model": "gpt-4o-mini",
-        "token_param": "max_tokens",
-        "extra_body": None,
-        "min_tokens": 0,
-        "cost_item": "openai-chat",
     },
 }
 
@@ -108,17 +101,12 @@ def provider_chain() -> list[str]:
         log.warning(f"Unknown METADATA_PROVIDER={primary!r}, using groq")
         primary = "groq"
     fallback_mode = os.environ.get("GROQ_FALLBACK", "auto").strip().lower() or "auto"
-    if primary == "groq":
-        if fallback_mode == "gemini":
-            chain = ["gemini", "openai"]
-        elif fallback_mode == "none":
-            chain = ["groq"]
-        else:
-            chain = ["groq", "gemini", "openai"]
-    elif primary == "gemini":
-        chain = ["gemini", "openai"]
+    if primary == "gemini" or fallback_mode == "gemini":
+        chain = ["gemini"]
+    elif fallback_mode == "none":
+        chain = ["groq"]
     else:
-        chain = [primary]
+        chain = ["groq", "gemini"]
     return [p for p in chain if os.environ.get(PROVIDERS[p]["key_env"])]
 
 
@@ -192,7 +180,7 @@ def chat(messages: list[dict], *, max_tokens: int = 700, temperature: float = 0.
     chain = provider_chain()
     if not chain:
         raise LLMUnavailable(
-            "No LLM provider key set (need GROQ_API_KEY or GEMINI_API_KEY, or OPENAI_API_KEY with METADATA_PROVIDER=openai)"
+            "No LLM provider key set (need GROQ_API_KEY and/or GEMINI_API_KEY)"
         )
     last_exc: BaseException | None = None
     failures: list[str] = []
