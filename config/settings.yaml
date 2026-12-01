@@ -1,5 +1,7 @@
 daily_quota: 3
 contributor_name: "Your Name"
 output_base: "output"
-upscale_model: "nightmareai/real-esrgan:42fed1c4974146d4d2414e2be2c5277c7fcf05fcc3a73abf41610695738c1d7b"
+# Real-ESRGAN x4 turns FLUX 1024x1024 into 4096x4096; the final JPEG is then downscaled to this long
+# side (px). 2560 = 6.6 MP (Adobe minimum is 4 MP). Remove to keep the full 4096 (16.8 MP).
+upscale_long_side: 2560
 spare_buffer: 1

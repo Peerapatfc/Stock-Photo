@@ -41,8 +41,9 @@ def niche_scores(insights: dict) -> dict[str, float]:
     return scores
 
 
-def niche_multipliers(insights: dict, today: date | None = None) -> dict[str, float]:
-    """Weight multiplier per niche in [0.6, 1.5]; empty (=> 1.0 everywhere) when data is missing or stale."""
+def niche_multipliers(insights: dict, today: date | None = None, names: set[str] | None = None) -> dict[str, float]:
+    """Weight multiplier per niche in [0.6, 1.5]; empty (=> 1.0 everywhere) when data is missing or stale.
+    `names` limits scoring to niches that still exist, so removed niches don't skew the mean."""
     today = today or date.today()
     try:
         updated = date.fromisoformat(insights.get("updated", ""))
@@ -52,6 +53,8 @@ def niche_multipliers(insights: dict, today: date | None = None) -> dict[str, fl
         log.warning(f"market_insights is {(today - updated).days} days old — ignoring")
         return {}
     scores = niche_scores(insights)
+    if names is not None:
+        scores = {n: v for n, v in scores.items() if n in names}
     if len(scores) < 2:
         return {}
     mean = sum(scores.values()) / len(scores)

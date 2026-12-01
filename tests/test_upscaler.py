@@ -1,0 +1,111 @@
+import numpy as np
+import pytest
+from PIL import Image
+
+from src import cost_tracker, qc_checker, upscaler
+
+
+def _sat_image(frac: float, color=(250, 40, 40), size=(600, 400)) -> Image.Image:
+    """Muted background with a vivid block covering `frac` of the width."""
+    a = np.empty((size[1], size[0], 3), dtype=np.uint8)
+    a[:] = (150, 140, 130)
+    a[:, : int(size[0] * frac)] = color
+    return Image.fromarray(a)
+
+
+def test_scale_saturation_keeps_hue_and_value():
+    img = Image.fromarray(np.array([[[200, 100, 50]]], dtype=np.uint8))
+    out = np.asarray(upscaler._scale_saturation(img, 0.5))[0, 0]
+    assert tuple(out) == (200, 150, 125)  # V unchanged, S halved, channel order (hue) kept
+
+
+def test_reduce_saturation_untouched_when_under_cap():
+    img = _sat_image(0.10)
+    out, info = upscaler.reduce_saturation(img)
+    assert out is img and info["factor"] == 1.0
+
+
+def test_reduce_saturation_brings_over_cap_image_under():
+    img = _sat_image(0.185)
+    _, high0 = qc_checker._saturation_stats(img)
+    assert high0 > qc_checker.MAX_HIGH_SAT_FRACTION
+    out, info = upscaler.reduce_saturation(img)
+    mean, high = qc_checker._saturation_stats(out)
+    assert high <= qc_checker.MAX_HIGH_SAT_FRACTION - upscaler.SAT_MARGIN
+    assert upscaler.SAT_FLOOR <= info["factor"] < 1.0 and info["after"] == (mean, high)
+
+
+def test_reduce_saturation_stops_at_floor():
+    img = _sat_image(0.5, color=(255, 0, 0))  # S=255; even x0.85 leaves S≈217 > 200
+    _, info = upscaler.reduce_saturation(img)
+    assert info["factor"] == pytest.approx(upscaler.SAT_FLOOR)
+    assert info["after"][1] > qc_checker.MAX_HIGH_SAT_FRACTION  # QC will reject; no over-correction
+
+
+def _fake_local(img):
+    def run(weights, inp, outp):
+        img.save(outp, "JPEG", quality=95)
+    return run
+
+
+def test_local_backend_used_when_weights_set(monkeypatch, tmp_path):
+    monkeypatch.setenv("REALESRGAN_WEIGHTS", "/w/realesr-general-x4v3.pth")
+    src = tmp_path / "in.jpg"
+    _sat_image(0.1, size=(256, 256)).save(src)
+    monkeypatch.setattr(upscaler, "_upscale_local", _fake_local(_sat_image(0.185, size=(1024, 1024))))
+    out = upscaler.upscale(src, tmp_path / "ready" / "in.jpg")
+    with Image.open(out) as im:
+        assert im.format == "JPEG" and im.size == (1024, 1024)
+    st = upscaler.last_stats
+    assert st["backend"] == "local" and st["seconds"] >= 0 and st["saturation"]["factor"] < 1.0
+    notes = upscaler.review(st)
+    assert notes[0].startswith("upscale local") and any("saturation reduced" in n for n in notes)
+    assert cost_tracker._upscale_seconds == pytest.approx(st["seconds"])
+
+
+def test_untouched_output_not_reencoded(monkeypatch, tmp_path):
+    monkeypatch.setenv("REALESRGAN_WEIGHTS", "/w")
+    src = tmp_path / "in.png"
+    _sat_image(0.1).save(src)
+    monkeypatch.setattr(upscaler, "_upscale_local", _fake_local(_sat_image(0.1)))
+    out = upscaler.upscale(src, tmp_path / "o.jpg")
+    before = out.read_bytes()
+    assert upscaler.last_stats["saturation"]["factor"] == 1.0
+    assert upscaler.review(upscaler.last_stats) == [f"upscale local {upscaler.last_stats['seconds']:.0f}s"]
+    assert out.read_bytes() == before
+
+
+def test_long_side_downscales_keeping_aspect(monkeypatch, tmp_path):
+    monkeypatch.setenv("REALESRGAN_WEIGHTS", "/w")
+    src = tmp_path / "in.jpg"
+    _sat_image(0.1, size=(256, 256)).save(src)
+    monkeypatch.setattr(upscaler, "_upscale_local", _fake_local(_sat_image(0.1, size=(1024, 1024))))
+    out = upscaler.upscale(src, tmp_path / "o.jpg", long_side=640)
+    with Image.open(out) as im:
+        assert im.size == (640, 640)
+    assert upscaler.last_stats["size"] == (640, 640)
+    upscaler.upscale(src, tmp_path / "p.jpg", long_side=4096)  # never upscales with LANCZOS
+    assert upscaler.last_stats["size"] == (1024, 1024)
+
+
+def test_no_weights_is_an_error_not_a_paid_fallback(tmp_path):
+    src = tmp_path / "in.png"
+    _sat_image(0.1).save(src)
+    with pytest.raises(RuntimeError, match="REALESRGAN_WEIGHTS"):
+        upscaler.upscale(src, tmp_path / "o.jpg")
+    assert not hasattr(upscaler, "_upscale_replicate")
+
+
+def test_post_upscale_qc_normalizes_square_images(tmp_path):
+    rng = np.random.default_rng(0)
+    img = Image.fromarray(rng.integers(60, 200, (2048, 2048, 3), dtype=np.uint8))
+    p = tmp_path / "sq.jpg"
+    img.save(p, "JPEG", quality=95)
+    assert qc_checker.check_post_upscale(p, tmp_path / "rej"), qc_checker.last_reason
+
+
+def test_qc_reason_recorded(tmp_path):
+    tiny = tmp_path / "t.png"
+    Image.new("RGB", (10, 10)).save(tiny)
+    assert qc_checker.check(tiny, tmp_path / "rej") is False
+    assert qc_checker.last_reason.startswith("file too small")

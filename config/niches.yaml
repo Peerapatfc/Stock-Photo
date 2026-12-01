@@ -1,110 +1,65 @@
-# Prompt design notes (tuned against Adobe Stock rejections and src/qc_checker.py thresholds):
-# - Mid-tone, evenly lit scenes only. No black velvet / dark rooms / UV or arc glow (contrast ratio and
-#   underexposure fail). No pure-white backdrops or fog (overexposure fail) — use light grey / beige / wood.
+# Prompt design notes (tuned for Cloudflare FLUX.1 schnell, Adobe Stock rejections and src/qc_checker.py):
+# - FLUX renders materials, textures, textiles, food ingredients and handcrafts well. It hallucinates
+#   gibberish text and toy-like mechanics on equipment, instruments, dials, gauges, labels, packaging,
+#   screens and signage, so those subjects are out (that is why the Technical/Industrial Trades,
+#   Scientific Research Equipment and Retrofuturism niches were removed).
+# - FLUX has no negative prompt: describe only what should be in frame. People/faces are never wanted.
+# - Mid-tone, evenly lit scenes only. No black backgrounds / dark rooms / UV or glow (contrast and
+#   underexposure fail). No pure-white backdrops or fog (overexposure fail) — use grey / beige / wood / stone.
 # - Avoid subjects Adobe already rejected as "similar content": PCBs, fiber optics, CNC milling, welding arcs,
 #   biomass pellets, lithium cell teardown, Thai loom / lacquerware / ceramics, eco packaging, wind turbines,
 #   mainframe rooms, neon cityscapes.
 # - prompt_generator rotates through base_prompts least-recently-used first, so keep each list varied.
 niches:
-  - name: "Technical/Industrial Trades"
-    weight: 0.12
-    recent_cooldown_days: 7
-    base_prompts:
-      - "Coordinate measuring machine probe tip touching a precision aerospace component on a light grey granite surface plate, industrial metrology, soft overhead daylight, no people"
-      - "Hydraulic press die with a freshly stamped stainless steel bracket beside it on a pale workbench, industrial manufacturing detail, even factory daylight from skylights, no people"
-      - "Row of calibrated gauge blocks and a micrometer on a light beige metrology bench, precision measurement concept, soft window light, no people"
-      - "Industrial fuel injector nozzle and cutaway sections on a light grey studio table, precision engineering product photography, soft diffused light, chrome and brass detail, no people"
-      - "Hand-forged steel chisels and a hammer on a weathered oak workbench in a bright workshop, traditional metalworking trade, overcast window light, no people"
-      - "Stacked brushed aluminium extrusion profiles in a bright warehouse bay, cut ends showing cross-section pattern, industrial supply concept, no people"
-      - "Gear wheels of different sizes meshing on a pale grey steel plate, mechanical engineering concept, softbox studio light, no people"
-      - "Hydraulic cylinders with polished chrome piston rods lined up on a light grey workshop bench, industrial components, even overhead daylight, no people"
-      - "Freshly stamped sheet metal brackets stacked in a light grey bin beside a mechanical press, manufacturing detail, bright factory daylight, no people"
-    market_terms: ["hydraulic press", "hydraulic cylinder", "metal stamping die", "gauge blocks micrometer", "industrial gearbox"]
-    constraints:
-      no_artist_names: true
-      no_real_faces: true
-      no_brand_logos: true
-
-  - name: "Scientific Research Equipment"
-    weight: 0.20
-    recent_cooldown_days: 5
-    base_prompts:
-      - "Scanning electron microscope specimen stubs in a small aluminium tray on a light grey laboratory bench, matte grey equipment, soft diffused lab lighting, no people"
-      - "High-performance liquid chromatography instrument with glass solvent bottles and stainless tubing, analytical chemistry laboratory bench, bright even lab lighting, no people"
-      - "Glass petri dishes and borosilicate beakers on a pale laboratory bench, soft window light, clean scientific research concept, no people"
-      - "Rack of glass test tubes with pale amber liquid samples, laboratory bench, soft daylight, shallow depth of field, no people"
-      - "Thermal imaging camera on a tripod pointed at an industrial motor housing, predictive maintenance concept, bright plant-room daylight, no people"
-      - "Digital analytical balance with a small glass weighing boat and spatula, chemistry laboratory, soft diffused light, light grey surround, no people"
-      - "Stainless steel autoclave door with pressure gauge in a bright sterilisation room, laboratory infrastructure detail, even overhead light, no people"
-      - "Laboratory pipette set in a stand beside a multi-well plate, biomedical research detail, soft window light, light grey bench, no people"
-    market_terms: ["scanning electron microscope", "laboratory glassware", "centrifuge laboratory", "analytical balance", "autoclave laboratory"]
-    constraints:
-      no_artist_names: true
-      no_real_faces: true
-      no_brand_logos: true
-
-  - name: "Retrofuturism"
-    weight: 0.08
-    recent_cooldown_days: 7
-    base_prompts:
-      - "Vintage analog synthesizer close-up of patch bay with coloured cable connections and VU meter needles, warm even studio light, product photography, no people"
-      - "Collection of vintage scientific instruments — galvanometer, Wheatstone bridge, slide rule — arranged on a light oak desk, natural window light, no people"
-      - "Antique telegraph key and relay coils on a pale wooden cabinet, bright museum display lighting, no people"
-      - "Mid-century brass desk lamp and a vintage rotary telephone on a beige linen surface, soft daylight, retro office concept, no people"
-      - "Vintage reel-to-reel tape recorder on a light wooden shelf, soft window light, analog audio concept, no people"
-      - "Mid-century modernist armchair in a bright airy room with pale walls and a light wood floor, soft daylight, no people"
-    market_terms: ["vintage synthesizer", "reel to reel tape recorder", "vintage rotary telephone", "mid century modern armchair"]
-    constraints:
-      no_artist_names: true
-      no_real_faces: true
-      no_brand_logos: true
-
   - name: "Abstract Color Texture"
-    weight: 0.10
+    weight: 0.30
     recent_cooldown_days: 4
     base_prompts:
-      - "Soft pastel watercolour wash in pale peach and sage, paper grain visible, overhead abstract background, even soft light, no people"
-      - "Rippled sand dune pattern in warm beige tones, overhead macro texture, soft natural daylight, no people"
-      - "Folded handmade paper with subtle cream and grey tones, close-up texture, soft side light, abstract background, no people"
-      - "Brushed copper sheet with gentle linear grain and warm mid-tone reflections, macro texture, softbox light, no people"
-      - "Close-up of linen weave in muted blue-grey, texture background, soft diffused daylight, no people"
-      - "Smooth river pebbles in muted earth tones arranged flat, overhead texture background, overcast light, no people"
-    market_terms: ["linen texture", "handmade paper texture", "sand dune pattern", "brushed copper texture"]
+      - "Close-up of coarse natural linen weave in muted blue-grey, full-frame textile texture background, soft diffused daylight"
+      - "Rippled sand pattern in warm beige tones, overhead full-frame macro texture, soft overcast light"
+      - "Handmade cotton rag paper with visible fibres and deckled edge in cream and pale grey, close-up texture, soft side light"
+      - "Folded silk fabric draped in soft waves in dusty rose and sage green, close-up textile texture, soft window light"
+      - "Smooth river pebbles in muted earth tones laid flat edge to edge, overhead full-frame texture, overcast light"
+      - "Weathered painted wooden planks in faded teal and warm grey, flat full-frame texture background, even daylight"
+      - "Crumpled brown kraft paper sheet, full-frame paper texture background, soft even studio light"
+      - "Raw cotton gauze fabric layered in soft folds in pale ochre and sand, close-up textile texture, soft daylight"
+      - "Rough slate stone surface in cool grey with subtle rust-coloured veins, overhead full-frame texture, soft diffused light"
+    market_terms: ["linen texture", "handmade paper texture", "sand dune pattern", "plaster wall texture"]
     constraints:
       no_artist_names: true
       no_real_faces: true
       no_brand_logos: true
 
   - name: "Authentic Cultural Scenes"
-    weight: 0.25
+    weight: 0.40
     recent_cooldown_days: 4
     base_prompts:
-      - "Dried kaffir lime leaves and galangal root on a weathered stone mortar, macro ingredient photography, soft top-down natural light, culinary craft concept, no people"
-      - "Hand-painted paper umbrellas drying in the open air against a plain pale wall, traditional Thai craft detail, bright overcast light, no people"
-      - "Folded bolts of hand-woven Thai silk fabric in muted earth tones on a pale wooden shelf, soft window light, textile craft concept, no people"
-      - "Skeins of naturally dyed cotton thread in indigo and ochre hanging beside a whitewashed wall, soft daylight, traditional dyeing craft, no people"
-      - "Carved teak wooden spice boxes on a light wooden table, natural window light, traditional craft concept, no people"
-      - "Traditional mortar and pestle with fresh curry paste ingredients on a white-washed table, bright natural light, no people"
-      - "Hand-woven rattan baskets stacked beside a sunlit window, natural fibre texture, soft daylight, no people"
-      - "Sheets of handmade mulberry paper drying on a bamboo rack in bright shade, rural craft workshop, soft daylight, no people"
-    market_terms: ["thai street food", "bamboo steamer", "thai silk fabric", "natural dye cotton thread", "teak wood carving"]
+      - "Dried kaffir lime leaves and galangal root on a weathered stone mortar, macro ingredient photography, soft top-down natural light"
+      - "Skeins of naturally dyed cotton thread in indigo and ochre hanging on a bamboo pole against a pale lime-washed wall, soft daylight"
+      - "Hand-woven water hyacinth baskets stacked beside a sunlit window, natural fibre texture, soft daylight"
+      - "Small parcels of sweets wrapped in banana leaves on a round woven bamboo tray, Thai dessert craft, soft natural light"
+      - "Jasmine and marigold flower garlands laid on a banana leaf on a wooden table, Thai offering craft, soft daylight"
+      - "Bundles of lemongrass, holy basil and fresh chillies on a worn wooden board, Thai market ingredients, soft overcast light"
+      - "Indigo-dyed cotton fabric lengths drying on bamboo poles in a shaded courtyard, natural dye craft, soft daylight"
+      - "Folded lengths of hand-woven silk fabric in muted earth tones on a pale wooden shelf, textile craft, soft window light"
+    market_terms: ["thai herbs lemongrass", "banana leaf dessert", "thai silk fabric", "natural dye cotton thread", "jasmine garland"]
     constraints:
       no_artist_names: true
       no_real_faces: true
       no_brand_logos: true
 
   - name: "Sustainable Sophistication"
-    weight: 0.15
+    weight: 0.30
     recent_cooldown_days: 4
     base_prompts:
-      - "Terracotta water filtration vessel on a light concrete surface, water droplets on ceramic texture, sustainable water purification concept, macro product photography, soft daylight, no people"
-      - "Reusable glass jars of dried grains and legumes on a light wooden shelf, zero-waste pantry concept, soft window light, no people"
-      - "Natural linen and organic cotton textiles folded in a stack on a pale oak table, sustainable fashion concept, soft daylight, no people"
-      - "Bamboo toothbrushes and a wooden comb in a ceramic dish on a light stone shelf, sustainable personal care concept, soft diffused light, no people"
-      - "Seedling trays with young green sprouts in compostable pots on a bright workbench, urban gardening concept, soft daylight, no people"
-      - "Cork yoga blocks and a rolled natural rubber mat on a light wooden floor, sustainable wellness concept, soft window light, no people"
-      - "Rainwater collection barrel with a copper tap beside a whitewashed wall, sustainable home concept, soft overcast light, no people"
-    market_terms: ["zero waste kitchen", "bamboo toothbrush", "rainwater harvesting", "organic cotton textile"]
+      - "Plain unlabeled glass jars of dried grains, lentils and beans on a light wooden pantry shelf, zero-waste kitchen, soft diffused overcast light"
+      - "Stack of folded natural linen and organic cotton towels on a pale oak table, sustainable home textiles, soft daylight"
+      - "Folded beeswax food wraps beside a loaf of sourdough bread on a linen cloth, plastic-free kitchen, soft window light"
+      - "Natural loofah sponges and plain unmarked soap bars on a slate soap dish, plastic-free bathroom, soft diffused light"
+      - "Cotton mesh produce bags filled with apples and lemons on a light stone kitchen counter, zero-waste shopping, soft daylight"
+      - "Coils of jute twine and hemp rope on a pale wooden table, natural fibre materials, soft even light"
+      - "Wooden crate of freshly harvested carrots, beetroot and kale on a light wooden bench, local organic produce, soft overcast light"
+    market_terms: ["zero waste kitchen", "reusable produce bag", "beeswax wrap", "organic cotton textile"]
     constraints:
       no_artist_names: true
       no_real_faces: true
