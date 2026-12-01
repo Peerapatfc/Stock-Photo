@@ -4,9 +4,12 @@ POST https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai/ru
 JSON {prompt, steps} -> {"result": {"image": "<base64 JPEG>"}, "success": true}
 
 Measured: output is always 1024x1024 (width/height are rejected with 400 code 5006),
-~3-5 s per call, ~96 neurons per image at steps=8. No negative prompt.
+~3-5 s per call. Neuron cost per image: see cost_tracker.NEURONS_PER_IMAGE. No negative prompt.
 
-Retries (tenacity): 429, 5xx and connection/timeout errors.
+Retries (tenacity): transient 429, 5xx and connection/timeout errors.
+Cloudflare error 4006 ("you have used up your daily free allocation of 10,000 neurons") also
+comes back as HTTP 429 but is NOT retried: QuotaExhausted is raised at once and the pipeline
+stops generating (the allocation resets 00:00 UTC).
 HTTP 400 with error code 8007 (NSFW filter, usually a false positive on harmless prompts) is
 retried once with a softened prompt, then raised; the pipeline moves on to the next prompt.
 """
@@ -30,6 +33,7 @@ STEPS = 8            # max for flux-1-schnell
 SIZE = (1024, 1024)  # fixed by the model
 MAX_PROMPT_CHARS = 2048
 NSFW_CODE = 8007
+QUOTA_CODE = 4006  # daily free neuron allocation used up
 TIMEOUT = 120.0
 
 
@@ -39,6 +43,10 @@ class ImageGenError(RuntimeError):
 
 class NSFWFiltered(ImageGenError):
     pass
+
+
+class QuotaExhausted(ImageGenError):
+    """Cloudflare daily free neuron allocation used up (code 4006). Not retried."""
 
 
 class _Retryable(RuntimeError):
@@ -60,6 +68,10 @@ def _error_codes(resp: httpx.Response) -> list[int]:
     except (ValueError, AttributeError):
         return []
     return [e.get("code") for e in errors if isinstance(e, dict)]
+
+
+def _is_daily_quota(resp: httpx.Response) -> bool:
+    return QUOTA_CODE in _error_codes(resp) or "daily free allocation" in resp.text.lower()
 
 
 _SOFTEN_DROP = re.compile(
@@ -89,6 +101,8 @@ def _call(prompt: str) -> bytes:
     headers = {"Authorization": f"Bearer {os.environ['CLOUDFLARE_API_TOKEN']}"}
     resp = httpx.post(_url(), headers=headers, json={"prompt": prompt[:MAX_PROMPT_CHARS], "steps": STEPS},
                       timeout=TIMEOUT)
+    if resp.status_code == 429 and _is_daily_quota(resp):
+        raise QuotaExhausted("Cloudflare daily free neuron allocation exhausted (code 4006, resets 00:00 UTC)")
     if resp.status_code == 429 or resp.status_code >= 500:
         log.warning(f"FLUX HTTP {resp.status_code}, retrying")
         raise _Retryable(f"HTTP {resp.status_code}")

@@ -23,8 +23,7 @@ def build_text(results: dict, today: str, notes: ReviewNotes | None = None, coun
     for f in failed:
         lines.append(f"  FAIL [{f['niche']}]: {f['error']}")
 
-    if notes:
-        lines.append(notes.format_text())
+    lines.append((notes or ReviewNotes()).format_text())
 
     return "\n".join(lines)
 

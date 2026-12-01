@@ -62,6 +62,25 @@ def test_429_and_5xx_are_retried(post):
     assert len(calls) == 4 and cost_tracker.counts() == {"cloudflare-flux": 1}
 
 
+@pytest.mark.parametrize("body", [
+    {"success": False, "errors": [{"code": 4006, "message": "AiError: daily free allocation used up"}]},
+    {"success": False, "errors": [{"code": 0, "message": "you have used up your daily free allocation of 10,000 neurons"}]},
+])
+def test_daily_quota_4006_is_not_retried(post, body):
+    script, calls = post
+    script += [_resp(429, body), _ok()]
+    with pytest.raises(image_generator.QuotaExhausted, match="resets 00:00 UTC"):
+        image_generator.generate_image("p")
+    assert len(calls) == 1 and cost_tracker.counts() == {}
+
+
+def test_transient_429_still_retried(post):
+    script, calls = post
+    script += [_err(429, 3040), _err(429, 3040), _ok()]  # capacity/rate limit, not the daily quota
+    assert image_generator.generate_image("p") == JPEG
+    assert len(calls) == 3
+
+
 def test_retries_give_up_after_4_attempts(post):
     script, calls = post
     script += [_err(500, 0)] * 4

@@ -2,7 +2,6 @@ import json
 import logging
 import os
 import urllib.error
-import urllib.parse
 import urllib.request
 
 log = logging.getLogger(__name__)
@@ -33,35 +32,6 @@ def _check_upscaler() -> tuple[bool, str]:
     if not os.path.isfile(weights):
         return False, f"REALESRGAN_WEIGHTS file not found: {weights}"
     return True, "local Real-ESRGAN general-x4v3"
-
-
-def _check_google_drive() -> tuple[bool, str]:
-    required = ("GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET",
-                "GOOGLE_OAUTH_REFRESH_TOKEN", "GOOGLE_DRIVE_FOLDER_ID")
-    missing = [k for k in required if not os.environ.get(k)]
-    if missing:
-        return False, f"not set: {', '.join(missing)}"
-    try:
-        data = urllib.parse.urlencode({
-            "grant_type": "refresh_token",
-            "client_id": os.environ["GOOGLE_OAUTH_CLIENT_ID"],
-            "client_secret": os.environ["GOOGLE_OAUTH_CLIENT_SECRET"],
-            "refresh_token": os.environ["GOOGLE_OAUTH_REFRESH_TOKEN"],
-        }).encode()
-        req = urllib.request.Request(
-            "https://oauth2.googleapis.com/token",
-            data=data,
-            method="POST",
-        )
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            body = json.loads(resp.read())
-        if "access_token" not in body:
-            return False, "token refresh returned no access_token"
-        return True, "OK"
-    except urllib.error.HTTPError as e:
-        return False, f"Google OAuth refresh failed ({e.code})"
-    except Exception as e:
-        return False, f"Google Drive check failed: {e}"
 
 
 def _check_telegram() -> tuple[bool, str]:
@@ -99,7 +69,6 @@ def run_checks() -> bool:
         ("Upscaler", _check_upscaler),
     ]
     optional = [
-        ("Google Drive", _check_google_drive),
         ("Telegram", _check_telegram),
     ]
 

@@ -6,7 +6,6 @@ from src import token_checker
 
 @pytest.fixture
 def no_optional(monkeypatch):
-    monkeypatch.setattr(token_checker, "_check_google_drive", lambda: (False, "not set"))
     monkeypatch.setattr(token_checker, "_check_telegram", lambda: (False, "not set"))
 
 

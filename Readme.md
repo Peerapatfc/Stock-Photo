@@ -2,7 +2,7 @@
 
 Daily automated pipeline: generate AI stock photos → upscale → embed metadata → upload to Adobe Stock.
 
-**Stack (all free tiers, $0/month):** Cloudflare Workers AI FLUX.1 schnell · Real-ESRGAN general-x4v3 (local CPU) · Groq gpt-oss-120b / Gemini (prompts + metadata) · exiftool · paramiko · Google Drive · Telegram · GitHub Actions
+**Stack (all free tiers, $0/month):** Cloudflare Workers AI FLUX.1 schnell · Real-ESRGAN general-x4v3 (local CPU) · Groq gpt-oss-120b / Gemini (prompts + metadata) · exiftool · paramiko · Telegram · GitHub Actions
 
 ---
 
@@ -20,8 +20,7 @@ run_daily.py
           ├── review_notes.py          — per-image review notes for report + Telegram
           ├── metadata_writer.py       — exiftool IPTC 2025.1 + Adobe Stock required fields
           ├── adobe_stock_uploader.py  — paramiko SFTP → sftp.contributor.adobestock.com
-          ├── google_drive_uploader.py — OAuth2 upload to dated Drive subfolder (optional)
-          ├── telegram_notifier.py     — sendPhoto summary with Drive link (optional)
+          ├── telegram_notifier.py     — sendPhoto summary + review notes (optional)
           └── report.py               — daily summary + usage log
 ```
 
@@ -71,11 +70,6 @@ ADOBE_STOCK_SFTP_USER=...
 ADOBE_STOCK_SFTP_PASS=...
 
 # optional — skip if not set
-GOOGLE_OAUTH_CLIENT_ID=...
-GOOGLE_OAUTH_CLIENT_SECRET=...
-GOOGLE_OAUTH_REFRESH_TOKEN=...
-GOOGLE_DRIVE_FOLDER_ID=...
-
 TELEGRAM_BOT_TOKEN=...
 TELEGRAM_CHAT_ID=...
 ```
@@ -110,10 +104,6 @@ Required secrets (Settings → Secrets → Actions):
 | `GEMINI_API_KEY` | Yes* | Gemini key — LLM fallback (*at least one of the two) |
 | `ADOBE_STOCK_SFTP_USER` | No | Adobe Stock contributor SFTP username |
 | `ADOBE_STOCK_SFTP_PASS` | No | Adobe Stock contributor SFTP password |
-| `GOOGLE_OAUTH_CLIENT_ID` | No | Google OAuth2 client ID |
-| `GOOGLE_OAUTH_CLIENT_SECRET` | No | Google OAuth2 client secret |
-| `GOOGLE_OAUTH_REFRESH_TOKEN` | No | Google OAuth2 refresh token |
-| `GOOGLE_DRIVE_FOLDER_ID` | No | Target Drive folder ID |
 | `TELEGRAM_BOT_TOKEN` | No | Telegram bot token (from @BotFather) |
 | `TELEGRAM_CHAT_ID` | No | Telegram chat/channel ID |
 
@@ -155,13 +145,18 @@ Cooldown: 4 days per niche; with 3 niches a run still gets every niche (cooldown
 
 | Item | Cost | Free limit |
 |------|------|------------|
-| Cloudflare FLUX.1 schnell (incl. QC-rejected images) | $0 | 10,000 neurons/day ≈ 100 images (~96 neurons/image) |
+| Cloudflare FLUX.1 schnell (incl. QC-rejected images) | $0 | 10,000 neurons/day ≈ 50 images (~200 neurons/image, unverified estimate) |
 | Real-ESRGAN (local CPU on the Actions runner) | $0 | GitHub Actions minutes |
 | Groq / Gemini prompts + metadata | $0 | free-tier rate limits |
 | **Total** | **$0.00** | |
 
 The report and Telegram message show each run's real usage (`cost_tracker`), e.g.
-`Cost: $0.00 (FLUX x4 ~384/10000 neurons (3.8%), groq x8, upscale 70s)`.
+`Cost: $0.00 (FLUX x4 ~800/10000 neurons est. (8.0%), groq x8, upscale 70s)`.
+When the daily neuron allocation is used up (Cloudflare code 4006) the run stops at once, reports
+"quota exhausted (resets 00:00 UTC)" and fails (red); any run that produces 0 images fails.
+
+Backups: finished images live only in the Actions artifact `stock-photos-<run id>` (`output/*/ready/`,
+7-day retention) and the Telegram preview. Download what you need within 7 days.
 
 ---
 

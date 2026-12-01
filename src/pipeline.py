@@ -9,7 +9,6 @@ import yaml
 from src import (
     adobe_stock_uploader,
     cost_tracker,
-    google_drive_uploader,
     image_generator,
     metadata_writer,
     prompt_generator,
@@ -91,10 +90,6 @@ def run_pipeline() -> None:
 
     log.info(f"Pipeline start | date={today_str} quota={quota}")
 
-    drive_folder_id, drive_link = google_drive_uploader.create_run_folder(today_str)
-    if not drive_folder_id:
-        notes.add_run("Google Drive backup skipped (credentials not set or folder creation failed)")
-
     prompts = prompt_generator.generate_prompts(
         niches_path, log_path, total_to_generate, today, persist=not manual_run
     )
@@ -110,7 +105,17 @@ def run_pipeline() -> None:
         log.info(f"--- [{niche_name}] ---")
         label = niche_name
         try:
-            img_bytes = image_generator.generate_image(prompt_text)
+            try:
+                img_bytes = image_generator.generate_image(prompt_text)
+            except image_generator.QuotaExhausted:
+                # Every further call would fail the same way: stop instead of looping over prompts.
+                log.error("Cloudflare daily free neuron quota exhausted — stopping generation")
+                results["failed"].append({"niche": niche_name, "error": "Cloudflare daily free neuron quota exhausted"})
+                notes.add_run(
+                    "Cloudflare daily free neuron quota exhausted (resets 00:00 UTC) — "
+                    + ("no images generated" if not results["ok"] else "stopped generating early")
+                )
+                break
             raw_path = image_generator.save_generated(img_bytes, prompt_text, niche_name, generated_dir)
             label = f"{niche_name} {raw_path.stem.split('_', 1)[0]}"
 
@@ -140,9 +145,6 @@ def run_pipeline() -> None:
             if not skip_upload:
                 adobe_stock_uploader.upload(ready_path, sftp_user, sftp_pass)
 
-            if drive_folder_id and not google_drive_uploader.upload(ready_path, drive_folder_id):
-                notes.add(label, "Drive upload failed")
-
             results["ok"].append(str(ready_path))
             used_niches.append(niche_name)
 
@@ -151,7 +153,11 @@ def run_pipeline() -> None:
             results["failed"].append({"niche": niche_name, "error": str(e)})
             notes.add(label, f"error: {type(e).__name__}: {str(e)[:200]}")
 
-    if not manual_run:
+    if not manual_run and results["ok"]:
         prompt_generator.update_usage_log(log_path, used_niches, today)
     report.write(results, pipeline_log, notes)
-    telegram_notifier.send_report(results, today_str, drive_link, notes)
+    telegram_notifier.send_report(results, today_str, notes)
+    if not results["ok"]:
+        # Red run: a scheduled run must never "succeed" with nothing. Report/Telegram went out first;
+        # the workflow's usage-log commit step only runs on success.
+        raise SystemExit(f"Pipeline produced 0 images ({len(results['failed'])} failed) — failing the run")

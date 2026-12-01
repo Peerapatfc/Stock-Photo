@@ -23,7 +23,6 @@ def run(monkeypatch, tmp_path):
 
     p = pipeline
     calls: dict = {"uploads": [], "usage_log": [], "gen_kwargs": None}
-    monkeypatch.setattr(p.google_drive_uploader, "create_run_folder", lambda d: (None, None))
 
     def gen_prompts(niches, log_path, n, today, **kw):
         calls["gen_kwargs"] = kw
@@ -72,12 +71,13 @@ def run(monkeypatch, tmp_path):
                                          "keywords": 27, "attempts": 3, "title_len": 50, "exiftool": "missing"})
     monkeypatch.setattr(p.report, "write", lambda results, log, notes: calls.update(results=results, notes=notes))
     monkeypatch.setattr(p.telegram_notifier, "send_report",
-                        lambda results, d, link, notes: calls.update(tg_notes=notes))
+                        lambda results, d, notes: calls.update(tg_notes=notes, tg_results=results))
 
     def go():
         p.run_pipeline()
         return calls
 
+    go.calls = calls
     return go
 
 
@@ -90,7 +90,7 @@ def test_manual_quota_run_collects_costs_and_notes(monkeypatch, run):
     assert cost_tracker.counts() == {"cloudflare-flux": 2}  # QC-rejected image still used neurons
     assert calls["long_side"] == pipeline._load_settings()["upscale_long_side"]
     text = notes.format_text()
-    for expected in ("SFTP upload skipped (credentials not set)", "Google Drive backup skipped", "Telegram skipped",
+    for expected in ("SFTP upload skipped (credentials not set)", "Telegram skipped",
                      "manual run: quota 1", "used unexpanded base prompt", "QC rejected: too soft",
                      "upscale local 400s", "saturation reduced x0.94",
                      "fallback provider gemini (groq: RateLimitError)", "keywords 27/30", "exiftool not found",
@@ -132,3 +132,47 @@ def test_stops_early_without_image_generation_creds(monkeypatch, run):
     monkeypatch.delenv("CLOUDFLARE_API_TOKEN")
     with pytest.raises(SystemExit, match="CLOUDFLARE_ACCOUNT_ID/CLOUDFLARE_API_TOKEN not set"):
         run()
+
+
+def test_quota_exhausted_stops_at_once_reports_and_fails(monkeypatch, run):
+    """4006 on the first call: no further calls, report + Telegram still sent, usage log untouched, red exit."""
+    attempts = []
+
+    def exhausted(prompt):
+        attempts.append(prompt)
+        raise pipeline.image_generator.QuotaExhausted("code 4006")
+
+    monkeypatch.setattr(pipeline.image_generator, "generate_image", exhausted)
+    with pytest.raises(SystemExit, match="produced 0 images"):
+        run()
+    calls = run.calls
+    assert len(attempts) == 1  # not looping over the remaining prompts
+    assert "tg_notes" in calls and calls["tg_results"]["ok"] == []
+    assert calls["usage_log"] == []
+    assert "Cloudflare daily free neuron quota exhausted (resets 00:00 UTC) — no images generated" in (
+        calls["notes"].format_text()
+    )
+
+
+def test_quota_exhausted_after_some_images_keeps_them(monkeypatch, run):
+    n = {"calls": 0}
+    real_gen = pipeline.image_generator.generate_image
+
+    def gen(prompt):
+        n["calls"] += 1
+        if n["calls"] > 2:  # prompt A (QC-rejected) and B succeed, then quota runs out
+            raise pipeline.image_generator.QuotaExhausted("code 4006")
+        return real_gen(prompt)
+
+    monkeypatch.setattr(pipeline.image_generator, "generate_image", gen)
+    calls = run()  # 1 image produced → no SystemExit
+    assert len(calls["results"]["ok"]) == 1 and n["calls"] == 3
+    assert "stopped generating early" in calls["notes"].format_text()
+    assert len(calls["usage_log"]) == 1
+
+
+def test_zero_images_fails_the_run_after_telegram(monkeypatch, run):
+    monkeypatch.setattr(pipeline.qc_checker, "check", lambda path, rej: False)
+    with pytest.raises(SystemExit):
+        run()
+    assert run.calls["tg_results"]["ok"] == [] and run.calls["usage_log"] == []
