@@ -1,5 +1,9 @@
 import json
 
+import httpx
+import openai
+import pytest
+
 from src import llm_client, metadata_writer
 
 
@@ -73,3 +77,39 @@ def test_blocked_terms_removed_from_keywords(monkeypatch, tmp_path):
     info = metadata_writer.write(tmp_path / "x.jpg", "p", "n", "Me", insights_path=tmp_path / "none.json")
     assert "generative AI" not in captured["kw"] and captured["kw"][:2] == ["loom", "textile"]
     assert info["exiftool"] == "full" and metadata_writer.review(info) == ["keywords 29/30 (after 1 attempts)"]
+
+
+def test_provider_failure_inside_metadata_falls_back_and_is_noted(monkeypatch, tmp_path):
+    """Real llm_client: Groq key revoked (401) → Gemini answers → review note says so."""
+    monkeypatch.setenv("GROQ_API_KEY", "x")
+    monkeypatch.setenv("GEMINI_API_KEY", "y")
+    calls = {"groq": 0, "gemini": 0}
+
+    class Fake:
+        def __init__(self, provider):
+            self.provider = provider
+            self.chat = self
+            self.completions = self
+
+        def create(self, **kw):
+            calls[self.provider] += 1
+            if self.provider == "groq":
+                req = httpx.Request("POST", "https://example.test")
+                raise openai.AuthenticationError("invalid key", response=httpx.Response(401, request=req), body=None)
+            msg = type("M", (), {"content": _meta(30)})()
+            return type("R", (), {"choices": [type("C", (), {"message": msg})()]})()
+
+    monkeypatch.setattr(llm_client, "_client", lambda p: Fake(p))
+    monkeypatch.setattr(metadata_writer, "_run_exiftool_full", lambda *a: True)
+    info = metadata_writer.write(tmp_path / "x.jpg", "p", "n", "Me", insights_path=tmp_path / "none.json")
+    assert info["provider"] == "gemini" and calls == {"groq": 1, "gemini": 1}
+    assert metadata_writer.review(info) == ["metadata via fallback provider gemini (groq: AuthenticationError)"]
+
+
+def test_metadata_raises_when_all_providers_fail(monkeypatch, tmp_path):
+    def down(*a, **k):
+        raise llm_client.LLMUnavailable("no provider")
+
+    monkeypatch.setattr(llm_client, "chat", down)
+    with pytest.raises(llm_client.LLMUnavailable):  # pipeline's per-image try/except records it
+        metadata_writer.write(tmp_path / "x.jpg", "p", "n", "Me", insights_path=tmp_path / "none.json")

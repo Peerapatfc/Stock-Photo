@@ -31,8 +31,30 @@ class ReviewNotes:
             return ""
         return "Review notes:\n" + "\n".join(f"  {l}" for l in self.lines())
 
-    def format_html(self) -> str:
-        """Telegram HTML parse_mode: every note is escaped (QC reasons contain '>' and '<')."""
+    def format_html(self, limit: int | None = None) -> str:
+        """Telegram HTML parse_mode. Notes are cut on *plain text* and then escaped, and whole
+        lines are dropped to fit `limit`, so markup and &entities; can never be split."""
         if not self:
             return ""
-        return "<b>Review notes</b>\n" + "\n".join(html.escape(l) for l in self.lines())
+        header = "<b>Review notes</b>"
+        body = [html.escape(_cap(l, LINE_MAX)) for l in self.lines()]
+        if limit is None:
+            return "\n".join([header, *body])
+        out, used = [header], len(header)
+        for i, line in enumerate(body):
+            remaining = len(body) - i - 1
+            more = f"\n… +{remaining} more (see pipeline.log)" if remaining else ""
+            if used + 1 + len(line) + len(more) > limit:
+                out.append(f"… +{len(body) - i} more (see pipeline.log)")
+                break
+            out.append(line)
+            used += 1 + len(line)
+        text = "\n".join(out)
+        return text if len(text) <= limit else ""
+
+
+LINE_MAX = 300
+
+
+def _cap(text: str, n: int) -> str:
+    return text if len(text) <= n else text[: n - 1] + "…"

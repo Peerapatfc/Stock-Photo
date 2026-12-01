@@ -15,7 +15,8 @@ Target: 3 images/day, ~$4.56/month cost, sell on Adobe Stock at 33% royalty.
 - **Telegram skipped when credentials missing** — `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID` both required; sends photo of first successful image.
 - **Real-ESRGAN, never a Pillow upscale** — Adobe Stock detects and rejects simple LANCZOS upscaling. Default `UPSCALE_BACKEND=local`: RealESRGAN_x4plus on CPU (torch + spandrel, fp32, 4 threads, 128px tiles, 1MP in → 4x → resized *down* to 3072x2048). Weights auto-download to `.cache/realesrgan`, verified by size + pinned sha256. Replicate = rollback, or automatic fallback if local fails and `REPLICATE_API_TOKEN` is set.
 - **Saturation guard, not a looser QC** — ESRGAN adds ~2pt to the high-saturation fraction; `upscaler.reduce_saturation` scales HSV-S (x0.97 steps, floor 0.85) only when the output would fail `check_post_upscale`. Don't raise `MAX_HIGH_SAT_FRACTION` instead.
-- **LLM text calls go through `src/llm_client.py`** — Groq `openai/gpt-oss-120b` (free, quota shared org-wide) → Gemini fallback on 429/5xx/daily quota. Never call `OpenAI()` chat directly; gpt-image-2 stays on OpenAI.
+- **LLM text calls go through `src/llm_client.py`** — Groq `openai/gpt-oss-120b` (free, quota shared org-wide) → Gemini (`GEMINI_MODEL`, default `gemini-3.5-flash-lite`, unverified) → gpt-4o-mini (paid, last resort). Falls back on any API error except a plain 400; fallbacks show up in review notes. If expansion fails entirely, the base prompt is used. Never call `OpenAI()` chat directly; gpt-image-2 stays on OpenAI.
+- **Manual runs never touch rotation state** — `DAILY_QUOTA_OVERRIDE` (capped at `daily_quota`) ⇒ no write to `data/niche_usage_log.json` / `subject_usage_log.json` and no commit; `SKIP_SFTP_UPLOAD=true` skips Adobe upload.
 - **Costs come from `cost_tracker`** — call `cost_tracker.record()` after every paid call (incl. QC-rejected images); reports never estimate from `len(ok)`.
 - **Review notes** — per-image reasons (QC metrics via `qc_checker.last_reason`, keyword shortfall, skips, fallbacks, saturation, upscale seconds) are collected in `ReviewNotes` and appended to `report.py` + Telegram.
 - **Tests**: `pip install -r requirements-dev.txt && python -m pytest -q` — fully mocked, no network/torch.
@@ -47,9 +48,10 @@ Each image wrapped in try/except — one failure doesn't stop the batch.
 ```
 OPENAI_API_KEY            — gpt-image-2 (+ gpt-4o-mini only if METADATA_PROVIDER=openai)
 GROQ_API_KEY              — prompt expansion + metadata (default provider)
-GEMINI_API_KEY            — LLM fallback (gemini-3.5-flash-lite)
-METADATA_PROVIDER         — groq (default) | openai (rollback)
-GROQ_FALLBACK             — auto (default) | gemini (force Gemini) | none
+GEMINI_API_KEY            — LLM fallback; GEMINI_MODEL overrides the (unverified) default model id
+METADATA_PROVIDER         — groq (default) | gemini | openai (rollback)
+GROQ_FALLBACK             — auto: groq→gemini→openai (default) | gemini: gemini→openai | none
+SKIP_SFTP_UPLOAD          — true = skip Adobe upload (workflow_dispatch input `skip_upload`, default true)
 UPSCALE_BACKEND           — local (default) | replicate (rollback)
 REALESRGAN_CACHE_DIR      — weights cache (default .cache/realesrgan); UPSCALE_THREADS (default 4)
 REPLICATE_API_TOKEN       — only for UPSCALE_BACKEND=replicate / local-failure fallback (optional)
@@ -77,8 +79,8 @@ Required Adobe Stock fields: `Title`, `Description`, `Keywords`, `DigitalSourceT
 
 - Cron: `0 1 * * 1,3,5` (Mon/Wed/Fri 08:00 ICT)
 - Installs exiftool via `apt-get install -y libimage-exiftool-perl`
-- Installs CPU-only torch/torchvision (PyTorch CPU index, not in requirements.txt) + `spandrel==0.4.2`; caches pip and `.cache/realesrgan`; `timeout-minutes: 150`
-- `workflow_dispatch` input `quota` (→ `DAILY_QUOTA_OVERRIDE`) — use `1` to time a real runner
+- Installs CPU-only `torch==2.15.0 torchvision==0.29.1` (PyTorch CPU index, not in requirements.txt) + `spandrel==0.4.2`; caches pip and `.cache/realesrgan`; `timeout-minutes: 150`
+- `workflow_dispatch` inputs: `quota` (→ `DAILY_QUOTA_OVERRIDE`; `1` times a real runner, skips the log commit) and `skip_upload` (default true → `SKIP_SFTP_UPLOAD`). Scheduled runs get neither.
 - Commits `data/niche_usage_log.json` + `logs/pipeline.log` back to repo after each run
 - Uploads `output/*/ready/` as artifact (7-day retention)
 

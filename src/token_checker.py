@@ -30,6 +30,8 @@ def _check_llm() -> tuple[bool, str]:
     chain = provider_chain()
     if not chain:
         return False, "no key for METADATA_PROVIDER chain (set GROQ_API_KEY and/or GEMINI_API_KEY)"
+    if chain == ["openai"] and os.environ.get("METADATA_PROVIDER", "groq").strip().lower() != "openai":
+        log.warning("[token_check] GROQ_API_KEY/GEMINI_API_KEY not set — metadata will use paid gpt-4o-mini")
     return True, "providers: " + " → ".join(chain)
 
 

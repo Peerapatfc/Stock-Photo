@@ -78,6 +78,7 @@ def _generate_metadata(prompt: str, niche: str, hints: list[str] | None = None, 
         )
         info["provider"] = completion.provider
         info["fallback"] = completion.fallback
+        info["fallback_note"] = completion.fallback_note()
         info["attempts"] = attempt + 1
         try:
             candidate = _parse_json(completion.text)
@@ -99,7 +100,7 @@ def review(info: dict) -> list[str]:
     """Human-readable review notes for one image's metadata step."""
     notes = []
     if info.get("fallback"):
-        notes.append(f"metadata via fallback provider {info.get('provider')}")
+        notes.append(f"metadata via fallback provider {info.get('fallback_note') or info.get('provider')}")
     kw = info.get("keywords")
     if kw is not None and kw < TARGET_KEYWORDS:
         notes.append(f"keywords {kw}/{TARGET_KEYWORDS} (after {info.get('attempts', '?')} attempts)")

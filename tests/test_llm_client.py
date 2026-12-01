@@ -150,3 +150,46 @@ def test_empty_content_is_retried(monkeypatch, clients):
     monkeypatch.setenv("GROQ_API_KEY", "x")
     clients["groq"] = FakeClient(["", "now text"])
     assert llm_client.chat(MSG).text == "now text"
+
+
+def _status(cls, status, msg="err"):
+    return cls(msg, response=_resp(status), body=None)
+
+
+@pytest.mark.parametrize("exc", [
+    _status(openai.AuthenticationError, 401),
+    _status(openai.PermissionDeniedError, 403),
+    _status(openai.NotFoundError, 404, "model openai/gpt-oss-120b has been decommissioned"),
+    openai.APIConnectionError(request=httpx.Request("POST", "https://example.test")),
+])
+def test_any_api_error_falls_back(monkeypatch, clients, exc):
+    monkeypatch.setenv("GROQ_API_KEY", "x")
+    monkeypatch.setenv("GEMINI_API_KEY", "y")
+    clients["groq"] = FakeClient([exc] * llm_client.MAX_ATTEMPTS)
+    clients["gemini"] = FakeClient(["ok"])
+    out = llm_client.chat(MSG)
+    assert out.provider == "gemini" and out.fallback
+    assert out.fallback_note().startswith("gemini (groq: ")
+
+
+def test_openai_is_last_resort(monkeypatch, clients):
+    for k in ("GROQ_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY"):
+        monkeypatch.setenv(k, "k")
+    assert llm_client.provider_chain() == ["groq", "gemini", "openai"]
+    clients["groq"] = FakeClient([_status(openai.AuthenticationError, 401)])
+    clients["gemini"] = FakeClient([rate_limit("quota exceeded: GenerateRequestsPerDayPerProjectPerModel")])
+    clients["openai"] = FakeClient(["paid answer"])
+    out = llm_client.chat(MSG)
+    assert out.provider == "openai"
+    assert out.fallback_note() == "openai (groq: AuthenticationError, gemini: daily quota)"
+    assert cost_tracker.counts() == {"openai-chat": 1}
+    monkeypatch.setenv("GROQ_FALLBACK", "gemini")
+    assert llm_client.provider_chain() == ["gemini", "openai"]
+
+
+def test_gemini_model_from_env(monkeypatch, clients):
+    monkeypatch.setenv("GEMINI_API_KEY", "y")
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-x")
+    clients["gemini"] = FakeClient(["ok"])
+    assert llm_client.chat(MSG).model == "gemini-x"
+    assert clients["gemini"].calls[0]["model"] == "gemini-x"

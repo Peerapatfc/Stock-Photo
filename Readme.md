@@ -44,7 +44,7 @@ output/YYYY-MM-DD/
 ```bash
 pip install -r requirements.txt
 # local Real-ESRGAN (default UPSCALE_BACKEND=local): CPU-only torch from the PyTorch index
-pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+pip install torch==2.15.0 torchvision==0.29.1 --index-url https://download.pytorch.org/whl/cpu
 pip install spandrel==0.4.2
 # tests (fully mocked, no network/torch needed)
 pip install -r requirements-dev.txt && python -m pytest -q
@@ -119,7 +119,9 @@ Required secrets (Settings → Secrets → Actions):
 | `TELEGRAM_CHAT_ID` | No | Telegram chat/channel ID |
 
 Manual trigger: Actions → Daily Stock Photo Pipeline → Run workflow. Set the `quota` input to `1`
-to time one image on the runner (the log prints `Upscaled → … in Ns` per image).
+to time one image on the runner (the log prints `Upscaled → … in Ns` per image). A quota run is
+capped at `daily_quota`, does not update or commit the niche/subject usage logs, and with
+`skip_upload` (default on) does not upload to Adobe Stock.
 
 Rollback without a code change: set env `METADATA_PROVIDER=openai` (gpt-4o-mini) and/or
 `UPSCALE_BACKEND=replicate` in the workflow's "Run pipeline" step.

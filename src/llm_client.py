@@ -3,19 +3,21 @@
 Provider selection (env):
   METADATA_PROVIDER = groq (default) | openai      — openai = rollback to gpt-4o-mini (paid)
   GROQ_FALLBACK     = auto (default) | gemini | none
-      auto   : Groq first; on 429/5xx after retries (or daily quota) fall back to Gemini
-      gemini : skip Groq and use Gemini directly (e.g. Groq org quota exhausted)
+      auto   : Groq → Gemini → OpenAI gpt-4o-mini (paid, last resort)
+      gemini : skip Groq: Gemini → OpenAI (e.g. Groq org quota exhausted)
       none   : Groq only, never fall back
+  GEMINI_MODEL      = Gemini model id (default gemini-3.5-flash-lite — not verified live)
 Providers whose API key is not set are skipped.
 
-Retries (tenacity): 429, 5xx, connection errors and Groq's json_validate_failed 400.
-Retry-After is honored (capped); a daily-quota 429 is not retried — it moves straight
-to the fallback provider.
+Retries (tenacity): 429, 5xx, connection errors, empty replies and Groq's
+json_validate_failed 400. Retry-After is honored (capped); a daily-quota 429 is not retried.
+Fallback to the next provider happens on ANY API error (401/403/404/429/5xx, connection,
+model retired, ...) except an ordinary 400 bad request, which is a bug in our request.
 """
 import logging
 import os
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import openai
 from tenacity import RetryCallState, Retrying, retry_if_exception, stop_after_attempt
@@ -79,6 +81,13 @@ class Completion:
     provider: str
     model: str
     fallback: bool  # True if a provider other than the first choice answered
+    failures: list[str] = field(default_factory=list)  # "groq: AuthenticationError", ...
+
+    def fallback_note(self) -> str:
+        """'' when the first choice answered, else e.g. 'gemini (groq: RateLimitError)'."""
+        if not self.fallback:
+            return ""
+        return f"{self.provider} ({', '.join(self.failures)})" if self.failures else self.provider
 
 
 def _client(provider: str) -> openai.OpenAI:
@@ -101,11 +110,13 @@ def provider_chain() -> list[str]:
     fallback_mode = os.environ.get("GROQ_FALLBACK", "auto").strip().lower() or "auto"
     if primary == "groq":
         if fallback_mode == "gemini":
-            chain = ["gemini"]
+            chain = ["gemini", "openai"]
         elif fallback_mode == "none":
             chain = ["groq"]
         else:
-            chain = ["groq", "gemini"]
+            chain = ["groq", "gemini", "openai"]
+    elif primary == "gemini":
+        chain = ["gemini", "openai"]
     else:
         chain = [primary]
     return [p for p in chain if os.environ.get(PROVIDERS[p]["key_env"])]
@@ -143,9 +154,10 @@ def _is_retryable(exc: BaseException) -> bool:
 
 
 def _should_fall_back(exc: BaseException) -> bool:
-    return isinstance(
-        exc, (openai.RateLimitError, openai.InternalServerError, openai.APIConnectionError)
-    ) or _is_retryable(exc)
+    """Any provider-side problem → next provider; only an ordinary 400 (our bug) is raised."""
+    if isinstance(exc, openai.BadRequestError):
+        return "json_validate_failed" in str(exc)
+    return isinstance(exc, (openai.APIStatusError, openai.APIConnectionError, EmptyResponse))
 
 
 def _wait(state: RetryCallState) -> float:
@@ -183,6 +195,7 @@ def chat(messages: list[dict], *, max_tokens: int = 700, temperature: float = 0.
             "No LLM provider key set (need GROQ_API_KEY or GEMINI_API_KEY, or OPENAI_API_KEY with METADATA_PROVIDER=openai)"
         )
     last_exc: BaseException | None = None
+    failures: list[str] = []
     for i, provider in enumerate(chain):
         retrying = Retrying(
             retry=retry_if_exception(_is_retryable),
@@ -197,11 +210,14 @@ def chat(messages: list[dict], *, max_tokens: int = 700, temperature: float = 0.
         try:
             text = retrying(_call_once, provider, messages, max_tokens, temperature, json_mode)
             cfg = PROVIDERS[provider]
-            return Completion(text, provider, os.environ.get(cfg["model_env"]) or cfg["model"], fallback=i > 0)
+            return Completion(
+                text, provider, os.environ.get(cfg["model_env"]) or cfg["model"], fallback=i > 0, failures=failures
+            )
         except Exception as e:  # noqa: BLE001 — decide below whether to fall back
             last_exc = e
             if i + 1 < len(chain) and _should_fall_back(e):
                 reason = "daily quota" if is_daily_quota(e) else type(e).__name__
+                failures.append(f"{provider}: {reason}")
                 log.warning(f"LLM {provider} unavailable ({reason}) — falling back to {chain[i + 1]}")
                 continue
             raise

@@ -15,6 +15,7 @@ import hashlib
 import logging
 import math
 import os
+import shutil
 import time
 import urllib.request
 from pathlib import Path
@@ -35,6 +36,8 @@ WEIGHTS_SIZE = 67040989  # matches the GitHub release asset size
 # Upstream publishes no checksum. Pinned from a fresh download of WEIGHTS_URL (2026-12-01),
 # identical to the copy used in the CPU spike.
 WEIGHTS_SHA256 = "4fa0d38905f75ac06eb49a7951b426670021be3018265fd191d2125df9d682f1"
+
+DOWNLOAD_TIMEOUT = 60  # seconds per socket operation (connect / each read)
 
 TARGET_PIXELS = 3072 * 2048  # 6.3MP; exactly 3072x2048 for a 3:2 source
 INPUT_PIXELS = 1_000_000     # ESRGAN input size (spike recipe: 1MP in → 16MP out)
@@ -91,7 +94,12 @@ def ensure_weights() -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".part")
     log.info(f"Downloading {WEIGHTS_NAME} → {path.parent}")
-    urllib.request.urlretrieve(WEIGHTS_URL, tmp)
+    try:
+        with urllib.request.urlopen(WEIGHTS_URL, timeout=DOWNLOAD_TIMEOUT) as resp, open(tmp, "wb") as fh:
+            shutil.copyfileobj(resp, fh, length=1 << 20)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
     size = tmp.stat().st_size
     if size != WEIGHTS_SIZE:
         tmp.unlink(missing_ok=True)

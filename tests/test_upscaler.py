@@ -1,10 +1,13 @@
 import hashlib
+import io
+import sys
+import types
 
 import numpy as np
 import pytest
 from PIL import Image
 
-from src import qc_checker, upscaler
+from src import cost_tracker, qc_checker, upscaler
 
 
 def _sat_image(frac: float, color=(250, 40, 40), size=(600, 400)) -> Image.Image:
@@ -70,22 +73,35 @@ def test_ensure_weights_verifies_download(monkeypatch, tmp_path):
     monkeypatch.setattr(upscaler, "WEIGHTS_SHA256", hashlib.sha256(payload).hexdigest())
     downloads = []
 
-    def fake_retrieve(url, dest, data=payload):
-        downloads.append(url)
-        open(dest, "wb").write(data)
+    def opener(data):
+        def fake_urlopen(url, timeout=None):
+            downloads.append((url, timeout))
+            return io.BytesIO(data)  # BytesIO is a context manager, like the HTTP response
+        return fake_urlopen
 
-    monkeypatch.setattr(upscaler.urllib.request, "urlretrieve", fake_retrieve)
+    monkeypatch.setattr(upscaler.urllib.request, "urlopen", opener(payload))
     path = upscaler.ensure_weights()
-    assert path.read_bytes() == payload and len(downloads) == 1
+    assert path.read_bytes() == payload and downloads == [(upscaler.WEIGHTS_URL, 60)]
     upscaler.ensure_weights()
     assert len(downloads) == 1  # cached + verified, no re-download
 
     path.unlink()
-    monkeypatch.setattr(upscaler.urllib.request, "urlretrieve",
-                        lambda url, dest: open(dest, "wb").write(b"tampered!!!!"))
+    monkeypatch.setattr(upscaler.urllib.request, "urlopen", opener(b"tampered!!!!"))  # same size
     with pytest.raises(RuntimeError, match="sha256 mismatch"):
         upscaler.ensure_weights()
     assert not list(tmp_path.glob("*.part")) and not path.exists()
+
+    monkeypatch.setattr(upscaler.urllib.request, "urlopen", opener(b"short"))
+    with pytest.raises(RuntimeError, match="size mismatch"):
+        upscaler.ensure_weights()
+
+    def timeout(url, timeout=None):
+        raise TimeoutError("timed out")
+
+    monkeypatch.setattr(upscaler.urllib.request, "urlopen", timeout)
+    with pytest.raises(TimeoutError):
+        upscaler.ensure_weights()
+    assert not list(tmp_path.iterdir())  # fail-closed: no partial or unverified file left
 
 
 def test_upscale_local_writes_jpeg_with_stats(monkeypatch, tmp_path):
@@ -120,6 +136,44 @@ def test_local_failure_falls_back_to_replicate(monkeypatch, tmp_path):
     upscaler.upscale(src, tmp_path / "b.jpg")
     assert upscaler.last_stats["backend"] == "replicate"
     assert any("used Replicate" in n for n in upscaler.review(upscaler.last_stats))
+
+
+def test_local_failure_uses_real_replicate_path_and_records_cost(monkeypatch, tmp_path):
+    """upscale() → local raises → _upscale_replicate (replicate module mocked) → cost + notes."""
+    src = tmp_path / "in.png"
+    _sat_image(0.1).save(src)
+    buf = io.BytesIO()
+    _sat_image(0.1, size=(1200, 800)).save(buf, "JPEG")
+    runs = []
+
+    def fake_run(model, input):
+        runs.append(model)
+        return io.BytesIO(buf.getvalue())
+
+    monkeypatch.setitem(sys.modules, "replicate", types.SimpleNamespace(run=fake_run))
+    monkeypatch.setenv("REPLICATE_API_TOKEN", "t")
+
+    def no_torch(p):
+        raise ModuleNotFoundError("No module named 'torch'")
+
+    monkeypatch.setattr(upscaler, "_upscale_local", no_torch)
+    out = upscaler.upscale(src, tmp_path / "r.jpg")
+    assert runs == [upscaler.MODEL] and out.exists()
+    assert cost_tracker.counts() == {"replicate-esrgan": 1}
+    st = upscaler.last_stats
+    assert st["backend"] == "replicate" and "ModuleNotFoundError" in st["fallback"]
+
+
+def test_replicate_backend_selected_by_env(monkeypatch, tmp_path):
+    monkeypatch.setenv("UPSCALE_BACKEND", "replicate")
+    src = tmp_path / "in.png"
+    _sat_image(0.1).save(src)
+    called = []
+    monkeypatch.setattr(upscaler, "_upscale_local", lambda p: called.append("local"))
+    monkeypatch.setattr(upscaler, "_upscale_replicate",
+                        lambda i, o: (called.append("replicate"), _sat_image(0.1).save(o, "JPEG")))
+    upscaler.upscale(src, tmp_path / "o.jpg")
+    assert called == ["replicate"] and "fallback" not in upscaler.last_stats
 
 
 def test_qc_reason_recorded(tmp_path):

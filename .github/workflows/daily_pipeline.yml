@@ -6,10 +6,15 @@ on:
   workflow_dispatch:
     inputs:
       quota:
-        description: 'Override daily_quota for this run (e.g. 1 to time one image on the runner). Empty = config/settings.yaml'
+        description: 'Override daily_quota (capped at config value; e.g. 1 to time one image). Set = usage logs are not updated or committed. Empty = normal run'
         required: false
         default: ''
         type: string
+      skip_upload:
+        description: 'Skip Adobe Stock SFTP upload for this manual run'
+        required: false
+        default: true
+        type: boolean
 
 permissions:
   contents: write
@@ -41,7 +46,7 @@ jobs:
       # CUDA build from PyPI.
       - name: Install CPU-only torch + spandrel (local Real-ESRGAN x4plus)
         run: |
-          pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          pip install torch==2.15.0 torchvision==0.29.1 --index-url https://download.pytorch.org/whl/cpu
           pip install spandrel==0.4.2
           python -c "import torch, spandrel; print('torch', torch.__version__, 'spandrel', spandrel.__version__, 'threads', torch.get_num_threads())"
 
@@ -53,13 +58,16 @@ jobs:
 
       - name: Run pipeline
         env:
+          # Both are empty on scheduled runs → identical behaviour to before.
           DAILY_QUOTA_OVERRIDE: ${{ inputs.quota }}
+          SKIP_SFTP_UPLOAD: ${{ inputs.skip_upload }}
           METADATA_PROVIDER: groq
           UPSCALE_BACKEND: local
           REALESRGAN_CACHE_DIR: .cache/realesrgan
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          # Optional: only used by UPSCALE_BACKEND=replicate (rollback) or if local upscaling fails.
           REPLICATE_API_TOKEN: ${{ secrets.REPLICATE_API_TOKEN }}
           ADOBE_STOCK_SFTP_USER: ${{ secrets.ADOBE_STOCK_SFTP_USER }}
           ADOBE_STOCK_SFTP_PASS: ${{ secrets.ADOBE_STOCK_SFTP_PASS }}
@@ -72,6 +80,8 @@ jobs:
         run: python run_daily.py
 
       - name: Commit niche usage log
+        # Quota-override (timing) runs don't touch the usage logs, so nothing is committed back.
+        if: ${{ !inputs.quota }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"

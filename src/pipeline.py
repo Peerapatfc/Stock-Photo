@@ -44,14 +44,18 @@ def run_pipeline() -> None:
     notes = ReviewNotes()
 
     quota = settings.get("daily_quota", 3)
+    # Manual (workflow_dispatch) runs set DAILY_QUOTA_OVERRIDE. They are capped at the configured
+    # quota and never write data/niche_usage_log.json / subject_usage_log.json, so a timing run
+    # doesn't change the scheduled rotation.
     override = os.environ.get("DAILY_QUOTA_OVERRIDE", "").strip()
-    if override:
+    manual_run = bool(override)
+    if manual_run:
         try:
-            quota = max(1, int(override))
-            log.info(f"DAILY_QUOTA_OVERRIDE → quota={quota}")
-            notes.add_run(f"quota overridden to {quota} (DAILY_QUOTA_OVERRIDE)")
+            quota = min(max(1, int(override)), quota)
         except ValueError:
-            log.warning(f"Ignoring invalid DAILY_QUOTA_OVERRIDE={override!r}")
+            log.warning(f"Invalid DAILY_QUOTA_OVERRIDE={override!r} — keeping quota={quota}")
+        log.info(f"DAILY_QUOTA_OVERRIDE → quota={quota} (usage logs not updated)")
+        notes.add_run(f"manual run: quota {quota} (DAILY_QUOTA_OVERRIDE), usage logs not updated")
     spare_buffer = settings.get("spare_buffer", 2)
     total_to_generate = quota + spare_buffer
     contributor_name = settings.get("contributor_name", "Contributor")
@@ -59,7 +63,11 @@ def run_pipeline() -> None:
     sftp_user = os.environ.get("ADOBE_STOCK_SFTP_USER", "")
     sftp_pass = os.environ.get("ADOBE_STOCK_SFTP_PASS", "")
     skip_upload = not (sftp_user and sftp_pass)
-    if skip_upload:
+    if os.environ.get("SKIP_SFTP_UPLOAD", "").strip().lower() in ("1", "true", "yes"):
+        skip_upload = True
+        log.warning("SKIP_SFTP_UPLOAD set — skipping Adobe Stock upload")
+        notes.add_run("Adobe Stock SFTP upload skipped (SKIP_SFTP_UPLOAD)")
+    elif skip_upload:
         log.warning("ADOBE_STOCK_SFTP_USER/PASS not set — skipping upload")
         notes.add_run("Adobe Stock SFTP upload skipped (credentials not set)")
     if not telegram_notifier.creds_available():
@@ -80,7 +88,11 @@ def run_pipeline() -> None:
     if not drive_folder_id:
         notes.add_run("Google Drive backup skipped (credentials not set or folder creation failed)")
 
-    prompts = prompt_generator.generate_prompts(niches_path, log_path, total_to_generate, today)
+    prompts = prompt_generator.generate_prompts(
+        niches_path, log_path, total_to_generate, today, persist=not manual_run
+    )
+    for n in prompt_generator.last_notes:
+        notes.add_run(n)
 
     results: dict[str, list] = {"ok": [], "failed": []}
     used_niches: list[str] = []
@@ -132,6 +144,7 @@ def run_pipeline() -> None:
             results["failed"].append({"niche": niche_name, "error": str(e)})
             notes.add(label, f"error: {type(e).__name__}: {str(e)[:200]}")
 
-    prompt_generator.update_usage_log(log_path, used_niches, today)
+    if not manual_run:
+        prompt_generator.update_usage_log(log_path, used_niches, today)
     report.write(results, pipeline_log, notes)
     telegram_notifier.send_report(results, today_str, drive_link, notes)

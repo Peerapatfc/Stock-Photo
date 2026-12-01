@@ -8,6 +8,8 @@ import yaml
 
 from . import llm_client, market_insights
 
+last_notes: list[str] = []  # review notes from the most recent generate_prompts() call
+
 BLOCKED_TERMS = [
     # Artist names (copyright in prompt = noncompliance)
     "greg rutkowski", "artgerm", "wlop", "alphonse mucha", "makoto shinkai",
@@ -170,7 +172,9 @@ def _expand_prompt(base_prompt: str, niche_name: str) -> str:
         temperature=0.9,
     )
     if completion.fallback:
-        logging.getLogger(__name__).warning(f"Prompt expansion via fallback provider {completion.provider}")
+        note = f"prompt expansion [{niche_name}] via fallback provider {completion.fallback_note()}"
+        logging.getLogger(__name__).warning(note)
+        last_notes.append(note)
     return _sanitize(completion.text)
 
 
@@ -180,7 +184,11 @@ def generate_prompts(
     quota: int,
     today: date | None = None,
     subject_log_path: Path | None = None,
+    persist: bool = True,
 ) -> list[tuple[str, str]]:
+    """persist=False (manual quota-override runs) leaves data/subject_usage_log.json untouched.
+    Review notes for this call (fallbacks, base-prompt fallback) are left in `last_notes`."""
+    last_notes.clear()
     if today is None:
         today = date.today()
     if subject_log_path is None:
@@ -203,12 +211,16 @@ def generate_prompts(
             prompt = _expand_prompt(base, niche["name"])
         except Exception as e:  # LLM down/quota: an unexpanded prompt beats losing the run
             logging.getLogger(__name__).error(f"Prompt expansion failed ({e}) — using base prompt")
+            last_notes.append(
+                f"prompt expansion [{niche['name']}] failed ({type(e).__name__}) — used unexpanded base prompt"
+            )
             prompt = _sanitize(
                 f"{base}. photorealistic, commercial stock photography, natural lighting, no people, no watermark, 4K"
             )
         results.append((prompt, niche["name"]))
 
-    save_usage_log(subject_log_path, subject_log)
+    if persist:
+        save_usage_log(subject_log_path, subject_log)
     return results
 
 

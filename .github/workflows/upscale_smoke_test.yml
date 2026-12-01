@@ -22,7 +22,7 @@ jobs:
       - name: Install dependencies (CPU-only torch + spandrel)
         run: |
           pip install pillow numpy replicate
-          pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          pip install torch==2.15.0 torchvision==0.29.1 --index-url https://download.pytorch.org/whl/cpu
           pip install spandrel==0.4.2
 
       - name: Cache Real-ESRGAN weights
