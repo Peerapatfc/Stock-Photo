@@ -145,13 +145,13 @@ Cooldown: 4 days per niche; with 3 niches a run still gets every niche (cooldown
 
 | Item | Cost | Free limit |
 |------|------|------------|
-| Cloudflare FLUX.1 schnell (incl. QC-rejected images) | $0 | 10,000 neurons/day ≈ 50 images (~200 neurons/image, unverified estimate) |
+| Cloudflare FLUX.1 schnell (incl. QC-rejected images) | $0 | 10,000 neurons/day ≈ 30 images (~330 neurons/image, measured once on the dashboard) |
 | Real-ESRGAN (local CPU on the Actions runner) | $0 | GitHub Actions minutes |
 | Groq / Gemini prompts + metadata | $0 | free-tier rate limits |
 | **Total** | **$0.00** | |
 
 The report and Telegram message show each run's real usage (`cost_tracker`), e.g.
-`Cost: $0.00 (FLUX x4 ~800/10000 neurons est. (8.0%), groq x8, upscale 70s)`.
+`Cost: $0.00 (FLUX x4 ~1320/10000 neurons est. (13.2%), groq x8, upscale 70s)`.
 When the daily neuron allocation is used up (Cloudflare code 4006) the run stops at once, reports
 "quota exhausted (resets 00:00 UTC)" and fails (red); any run that produces 0 images fails.
 

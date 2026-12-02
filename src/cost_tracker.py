@@ -10,10 +10,9 @@ is how close a run gets to the free limits.
 from collections import Counter
 
 ITEMS = ("cloudflare-flux", "groq-chat", "gemini-chat")
-# ESTIMATE, not measured per call (the API response has no usage field): ~55 test calls
-# (flux-1-schnell, steps=8, 1024x1024) used up the 10,000 free neurons/day => ~180+ neurons/image
-# observed. 200 is a deliberately high-ish, unverified budgeting estimate.
-NEURONS_PER_IMAGE = 200
+# ESTIMATE per call (the API response has no usage field). Measured once on the Cloudflare
+# dashboard (2026-12-02, one flux-1-schnell call, steps=8, 1024x1024): 326.4 neurons.
+NEURONS_PER_IMAGE = 330
 CLOUDFLARE_DAILY_NEURONS = 10_000
 
 _counts: Counter = Counter()
@@ -50,7 +49,7 @@ def neurons(counts_: dict[str, int] | None = None) -> int:
 
 
 def breakdown(counts_: dict[str, int] | None = None) -> str:
-    """One line, e.g. 'FLUX x4 ~800/10000 neurons est. (8.0%), groq x6, upscale 310s'."""
+    """One line, e.g. 'FLUX x4 ~1320/10000 neurons est. (13.2%), groq x6, upscale 310s'."""
     c = counts() if counts_ is None else counts_
     n = neurons(c)
     parts = [f"FLUX x{c.get('cloudflare-flux', 0)} ~{n}/{CLOUDFLARE_DAILY_NEURONS} neurons est. "
@@ -64,5 +63,5 @@ def breakdown(counts_: dict[str, int] | None = None) -> str:
 
 
 def summary(counts_: dict[str, int] | None = None) -> str:
-    """'$0.00 (FLUX x4 ~800/10000 neurons est. (8.0%), ...)' — used by report.py and Telegram."""
+    """'$0.00 (FLUX x4 ~1320/10000 neurons est. (13.2%), ...)' — used by report.py and Telegram."""
     return f"$0.00 ({breakdown(counts_)})"

@@ -9,7 +9,7 @@ Target: 3 images/run at **$0/month** — every service is a free tier; sell on A
 
 ## Key Constraints
 
-- **FLUX (`src/image_generator.py`)** — `POST .../accounts/{CLOUDFLARE_ACCOUNT_ID}/ai/run/@cf/black-forest-labs/flux-1-schnell` with `{prompt, steps: 8}`; `result.image` is a base64 JPEG. Output is **always 1024x1024**: `width`/`height` are rejected (400 code 5006). ~3-5 s/call. The response has no usage field; `cost_tracker.NEURONS_PER_IMAGE = 200` is an unverified estimate (≈55 test calls used up the 10,000 free neurons/day ⇒ ~180+ observed per image).
+- **FLUX (`src/image_generator.py`)** — `POST .../accounts/{CLOUDFLARE_ACCOUNT_ID}/ai/run/@cf/black-forest-labs/flux-1-schnell` with `{prompt, steps: 8}`; `result.image` is a base64 JPEG. Output is **always 1024x1024**: `width`/`height` are rejected (400 code 5006). ~3-5 s/call. The response has no usage field; `cost_tracker.NEURONS_PER_IMAGE = 330` is an estimate from one dashboard reading (2026-12-02, one call = 326.4 neurons; the dashboard's "used today" counter lags/stays 0, use the "Last 24 hours" chart). The earlier account hit 4006 sooner than 10k/day suggests; its real reset time is unverified.
 - **No negative prompt** — FLUX draws whatever is mentioned, so prompts describe only what is in frame (no "no people / no text" phrases in base prompts; the LLM system prompt carries the exclusions).
 - **Daily quota exhausted** — HTTP 429 with error code 4006 ("daily free allocation") raises `QuotaExhausted`: no retries, the pipeline stops generating at once and adds the review note "Cloudflare daily free neuron quota exhausted (resets 00:00 UTC)". A plain/transient 429 still gets the tenacity backoff.
 - **0 images ⇒ red run** — after report + Telegram are sent, `run_pipeline` raises `SystemExit` when nothing was produced; the usage log is not updated and the workflow's commit step (`success() && !inputs.quota`) is skipped.
@@ -21,7 +21,7 @@ Target: 3 images/run at **$0/month** — every service is a free tier; sell on A
 - **LLM text calls go through `src/llm_client.py`** — Groq `openai/gpt-oss-120b` → Gemini (`GEMINI_MODEL`, default `gemini-3.5-flash-lite`, unverified). Falls back on any API error except a plain 400; fallbacks show up in review notes. If expansion fails entirely, the base prompt + `PROMPT_SUFFIX` is used.
 - **Blocked terms match whole words** (`prompt_generator._BLOCKED_RE`) — substring matching used to turn "commercial" into "commerl".
 - **Token check** (`run_daily.py` → `token_checker`) stops the run early with a clear message when `CLOUDFLARE_ACCOUNT_ID`/`CLOUDFLARE_API_TOKEN`, an LLM key or the weights file is missing; `pipeline.run_pipeline` also refuses to start without Cloudflare creds. Checks are presence-only (no quota spent).
-- **Usage, not cost** — `cost_tracker` counts FLUX images (incl. QC-rejected) → neurons, Groq/Gemini calls, upscale seconds; report/Telegram show `Cost: $0.00 (FLUX x4 ~800/10000 neurons est. ...)`. Empty review notes print `Review notes: none`.
+- **Usage, not cost** — `cost_tracker` counts FLUX images (incl. QC-rejected) → neurons, Groq/Gemini calls, upscale seconds; report/Telegram show `Cost: $0.00 (FLUX x4 ~1320/10000 neurons est. ...)`. Empty review notes print `Review notes: none`.
 - **Manual runs never touch rotation state** — `DAILY_QUOTA_OVERRIDE` (capped at `daily_quota`) ⇒ no write to `data/niche_usage_log.json` / `subject_usage_log.json` and no commit; `SKIP_SFTP_UPLOAD=true` skips Adobe upload.
 - **Graceful skips** — exiftool missing ⇒ log warning, metadata not embedded; SFTP creds missing ⇒ no upload; `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID` both needed (sends photo of first successful image). None of these stop the pipeline.
 - **Niche slugs use `re.sub(r"[^\w]", "_", name)`** — keeps file names safe.
@@ -101,5 +101,5 @@ Required Adobe Stock fields: `Title`, `Description`, `Keywords`, `DigitalSourceT
 | Only 3 niches / 24 base prompts | Adobe "similar content" risk rises; subjects repeat every ~8 runs per niche. Add FLUX-tested prompts over time |
 | FLUX text/signature artifacts, malformed objects | Not detected by QC — human glance (review note) |
 | FLUX 1024² source | x4 output looks painterly at 100%; final size capped by `upscale_long_side` |
-| Cloudflare 10k neurons/day | ~4-8 images/run ≈ 800-1600 neurons (est. 200/image, unverified); exhaustion (4006) stops the run red until 00:00 UTC. Don't spend the quota on test calls before a scheduled run |
+| Cloudflare 10k neurons/day | ~4-8 images/run ≈ 1300-2600 neurons (est. 330/image, one measurement); exhaustion (4006) stops the run red until 00:00 UTC. Don't spend the quota on test calls before a scheduled run |
 | Slash in niche name breaks filename | Fixed — regex slug |
