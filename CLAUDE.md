@@ -3,7 +3,7 @@
 ## Project Goal
 
 Pipeline (Mon/Wed/Fri): Cloudflare Workers AI FLUX.1 schnell → local Real-ESRGAN general-x4v3 upscale (CPU) → IPTC metadata (Groq → Gemini) → Adobe Stock SFTP upload → Telegram notification.
-Backup of finished images = the GitHub Actions artifact (`output/*/ready/`, 7-day retention) + the Telegram preview. There is no Google Drive backup (removed).
+Backup of finished images = the GitHub Actions artifact (`output/*/ready/`, 7-day retention) + every finished image sent as a full-resolution Telegram *document* (kept in the chat; the photo preview is recompressed) + the Telegram preview. There is no Google Drive backup (removed).
 Target: 3 images/run at **$0/month** — every service is a free tier; sell on Adobe Stock at 33% royalty.
 **Never add a paid API** (OpenAI, Replicate, ...). The `openai` Python package stays only as the HTTP client for Groq's/Gemini's OpenAI-compatible endpoints.
 
@@ -24,7 +24,7 @@ Target: 3 images/run at **$0/month** — every service is a free tier; sell on A
 - **Token check** (`run_daily.py` → `token_checker`) stops the run early with a clear message when `CLOUDFLARE_ACCOUNT_ID`/`CLOUDFLARE_API_TOKEN`, an LLM key or the weights file is missing; `pipeline.run_pipeline` also refuses to start without Cloudflare creds. Checks are presence-only (no quota spent).
 - **Usage, not cost** — `cost_tracker` counts FLUX images (incl. QC-rejected) → neurons, Groq/Gemini calls, upscale seconds; report/Telegram show `Cost: $0.00 (FLUX x4 ~1320/10000 neurons est. ...)`. Empty review notes print `Review notes: none`.
 - **Manual runs never touch rotation state** — `DAILY_QUOTA_OVERRIDE` (capped at `daily_quota`) ⇒ no write to `data/niche_usage_log.json` / `subject_usage_log.json` and no commit; `SKIP_SFTP_UPLOAD=true` skips Adobe upload.
-- **Graceful skips** — exiftool missing ⇒ log warning, metadata not embedded; SFTP creds missing ⇒ no upload; `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID` both needed (sends photo of first successful image). None of these stop the pipeline.
+- **Graceful skips** — exiftool missing ⇒ log warning, metadata not embedded; SFTP creds missing ⇒ no upload; `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID` both needed (sends photo of first successful image, then each ready image as a document via `send_documents`; a failed or >49 MB file is skipped and logged). R2 was rejected as a backup: it needs a payment method on file. None of these stop the pipeline.
 - **Niche slugs use `re.sub(r"[^\w]", "_", name)`** — keeps file names safe.
 - **Tests**: `pip install -r requirements-dev.txt && python -m pytest -q` — fully mocked, no network/torch.
 

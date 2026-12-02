@@ -13,6 +13,7 @@ _API = "https://api.telegram.org/bot{token}/{method}"
 CAPTION_LIMIT = 1024   # Telegram sendPhoto caption
 MESSAGE_LIMIT = 4096   # Telegram sendMessage text
 FAIL_LINE_MAX = 80     # plain-text chars per failure line in the caption
+DOCUMENT_MAX_BYTES = 49 * 1024 * 1024  # Telegram bot upload limit is 50 MB
 
 _TAG = re.compile(r"<[^>]*>")
 
@@ -112,6 +113,43 @@ def _send_photo(chat_id: str, image_path: Path, caption: str, parse_mode: str | 
     r.raise_for_status()
 
 
+def _send_document(chat_id: str, image_path: Path, caption: str) -> None:
+    """Full-resolution original as a file (sendPhoto recompresses and downsizes)."""
+    import httpx
+
+    with open(image_path, "rb") as f:
+        r = httpx.post(
+            _api_url("sendDocument"),
+            data={"chat_id": chat_id, "caption": caption},
+            files={"document": (image_path.name, f, "image/jpeg")},
+            timeout=120,
+        )
+    r.raise_for_status()
+
+
+def send_documents(ok_paths: list[str]) -> int:
+    """Backup: every finished image as a document, so the chat history keeps the originals after the
+    7-day artifact expires. One failure never stops the rest. Returns how many were sent."""
+    if not creds_available():
+        return 0
+    chat_id = os.environ["TELEGRAM_CHAT_ID"]
+    sent = 0
+    for raw in ok_paths:
+        path = Path(raw)
+        try:
+            if not path.exists():
+                log.warning(f"Telegram document skipped, file missing: {path.name}")
+                continue
+            if path.stat().st_size > DOCUMENT_MAX_BYTES:
+                log.warning(f"Telegram document skipped, over 49 MB: {path.name}")
+                continue
+            _send_document(chat_id, path, f"Original: {path.name}")
+            sent += 1
+        except Exception as e:
+            log.error(f"Telegram document failed for {path.name}: {_redact(e)}")
+    return sent
+
+
 def _send_message(chat_id: str, text: str, parse_mode: str | None = "HTML") -> None:
     import httpx
 
@@ -172,3 +210,6 @@ def send_report(
         log.info("Telegram notification sent")
     except Exception as e:
         log.error(f"Telegram notification failed: {_redact(e)}")
+    if ok_paths:
+        n = send_documents(ok_paths)
+        log.info(f"Telegram originals sent: {n}/{len(ok_paths)}")
