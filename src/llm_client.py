@@ -176,8 +176,19 @@ def _call_once(provider: str, messages: list[dict], max_tokens: int, temperature
     return content.strip()
 
 
-def chat(messages: list[dict], *, max_tokens: int = 700, temperature: float = 0.3, json_mode: bool = False) -> Completion:
-    chain = provider_chain()
+def chat(
+    messages: list[dict],
+    *,
+    max_tokens: int = 700,
+    temperature: float = 0.3,
+    json_mode: bool = False,
+    providers: list[str] | None = None,
+) -> Completion:
+    """`providers` pins the chain (e.g. ["gemini"] for image input, which Groq's model can't read);
+    providers without an API key are still skipped."""
+    chain = provider_chain() if providers is None else [
+        pr for pr in providers if pr in PROVIDERS and os.environ.get(PROVIDERS[pr]["key_env"])
+    ]
     if not chain:
         raise LLMUnavailable(
             "No LLM provider key set (need GROQ_API_KEY and/or GEMINI_API_KEY)"

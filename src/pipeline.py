@@ -16,6 +16,7 @@ from src import (
     report,
     telegram_notifier,
     upscaler,
+    vision_qc,
 )
 from src.review_notes import ReviewNotes
 
@@ -121,6 +122,15 @@ def run_pipeline() -> None:
 
             if not qc_checker.check(raw_path, rejected_dir):
                 reason = qc_checker.last_reason or "unknown"
+                results["failed"].append({"niche": niche_name, "error": f"QC failed: {reason}"})
+                notes.add(label, f"QC rejected: {reason}")
+                continue
+
+            vision_ok = vision_qc.check(raw_path, rejected_dir)
+            for n in vision_qc.last_notes:
+                notes.add(label, n)
+            if not vision_ok:
+                reason = vision_qc.last_reason or "unknown"
                 results["failed"].append({"niche": niche_name, "error": f"QC failed: {reason}"})
                 notes.add(label, f"QC rejected: {reason}")
                 continue
