@@ -155,3 +155,35 @@ def test_report_with_no_notes_says_none():
     for notes in (None, ReviewNotes()):
         text = report.build_text({"ok": ["a.jpg"], "failed": []}, "d", notes)
         assert text.endswith("Review notes: none") and "Review notes:\n" not in text
+
+
+def test_send_documents_sends_each_original_and_survives_failures(monkeypatch, tmp_path):
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123:SECRET")
+    monkeypatch.setenv("TELEGRAM_CHAT_ID", "42")
+    good, boom, big = (tmp_path / n for n in ("a.jpg", "b.jpg", "c.jpg"))
+    for f in (good, boom, big):
+        f.write_bytes(b"x")
+    monkeypatch.setattr(telegram_notifier, "DOCUMENT_MAX_BYTES", 0)  # everything "too big" ...
+    sent, logged = [], []
+    monkeypatch.setattr(telegram_notifier.log, "warning", lambda m: logged.append(m))
+    assert telegram_notifier.send_documents([str(good)]) == 0 and "over 49 MB" in logged[0]
+
+    monkeypatch.setattr(telegram_notifier, "DOCUMENT_MAX_BYTES", 10)
+
+    def fake(chat_id, path, caption):
+        if path.name == "b.jpg":
+            raise RuntimeError("500 for url https://api.telegram.org/bot123:SECRET/sendDocument")
+        sent.append((chat_id, path.name, caption))
+
+    errors = []
+    monkeypatch.setattr(telegram_notifier, "_send_document", fake)
+    monkeypatch.setattr(telegram_notifier.log, "error", lambda m: errors.append(m))
+    n = telegram_notifier.send_documents([str(good), str(boom), str(tmp_path / "gone.jpg"), str(big)])
+    assert n == 2 and [s[1] for s in sent] == ["a.jpg", "c.jpg"] and sent[0][2] == "Original: a.jpg"
+    assert errors and "SECRET" not in errors[0]
+
+
+def test_send_documents_skips_without_creds(monkeypatch, tmp_path):
+    called = []
+    monkeypatch.setattr(telegram_notifier, "_send_document", lambda *a: called.append(a))
+    assert telegram_notifier.send_documents([str(tmp_path / "a.jpg")]) == 0 and not called
