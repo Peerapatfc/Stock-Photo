@@ -259,3 +259,16 @@ detail: You have insufficient credit to run this model. Go to https://replicate.
   Failed    : 1
   Est. cost : $0.134
   FAIL [Authentic Cultural Scenes]: post-upscale QC failed
+
+[2026-12-02] Pipeline complete
+  Succeeded : 3
+  Failed    : 1
+  Cost      : $0.00 (FLUX x4 ~1320/10000 neurons est. (13.2%), groq x7, gemini x3, upscale 84s)
+  FAIL [Authentic Cultural Scenes]: QC failed: excessive neon/filtering (23.5% pixels S>200)
+Review notes:
+  - FLUX output: glance at each image for text/signature artifacts or malformed objects before it sells
+  - Adobe Stock SFTP upload skipped (credentials not set)
+  - [Abstract Color Texture 221020] upscale local 29s
+  - [Sustainable Sophistication 221057] upscale local 27s
+  - [Authentic Cultural Scenes 221131] QC rejected: excessive neon/filtering (23.5% pixels S>200)
+  - [Abstract Color Texture 221135] upscale local 28s
