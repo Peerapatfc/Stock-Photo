@@ -16,6 +16,7 @@ Target: 3 images/run at **$0/month** — every service is a free tier; sell on A
 - **NSFW false positives** — HTTP 400 code 8007 is retried once with `soften_prompt()`, then raised; the pipeline's spare prompt covers the loss. 429/5xx/connection errors retry with tenacity (4 attempts).
 - **Text-free subjects only** — FLUX hallucinates gibberish text and toy-like mechanics on equipment, instruments, dials, gauges, labels, packaging, screens and signage. Niches stick to materials, textures, textiles, food ingredients, handcrafts. Each run adds a review note that FLUX output needs a human glance for text/signature artifacts or malformed objects (pixel QC can't see them).
 - **Real-ESRGAN, never a Pillow upscale** — Adobe rejects LANCZOS upscaling. Local `realesr-general-x4v3` (SRVGGNetCompact, plain CPU torch) does 1024² → 4096², then the JPEG is LANCZOS-*downscaled* to `upscale_long_side` (settings.yaml, 2560 = 6.6 MP; Adobe minimum 4 MP) because the raw x4 output looks painterly at 100%. `REALESRGAN_WEIGHTS` is required — there is no other backend. ~15-19 s/image on a Mac.
+- **Vision QC (`src/vision_qc.py`)** — after pixel QC and before the upscale, Gemini (image input, JSON) is asked about lettering / signature / watermark / malformed objects on the raw 1024² image. Lettering, signature or watermark ⇒ reject (file moved to `rejected/`, spare prompt covers it); malformed objects ⇒ review note only. **Fail-open**: no `GEMINI_API_KEY`, `VISION_QC=off`, an API error or an unparsable reply never blocks the run (adds a "vision QC skipped" note). Gemini only (Groq has no vision); `llm_client.chat(providers=["gemini"])`. The vision-capable default model is unverified live.
 - **Saturation guard, not a looser QC** — `upscaler.reduce_saturation` scales HSV-S only when the output would fail `check_post_upscale`. Don't raise `MAX_HIGH_SAT_FRACTION` instead.
 - **QC** — `check_post_upscale` measures sharpness after normalizing to ~1 MP keeping the aspect ratio. Most FLUX QC failures are overexposure from sunbeams/bright windows: prompts ask for soft diffused/overcast light.
 - **LLM text calls go through `src/llm_client.py`** — Groq `openai/gpt-oss-120b` → Gemini (`GEMINI_MODEL`, default `gemini-3.5-flash-lite`, unverified). Falls back on any API error except a plain 400; fallbacks show up in review notes. If expansion fails entirely, the base prompt + `PROMPT_SUFFIX` is used.
@@ -31,7 +32,7 @@ Target: 3 images/run at **$0/month** — every service is a free tier; sell on A
 
 ```
 run_daily.py (token_checker) → pipeline.py (error-isolated per image)
-  prompt_generator → image_generator (FLUX) → qc_checker → upscaler → qc_checker.check_post_upscale
+  prompt_generator → image_generator (FLUX) → qc_checker → vision_qc → upscaler → qc_checker.check_post_upscale
   → metadata_writer → adobe_stock_uploader → report → telegram_notifier
   shared: llm_client (prompt_generator, metadata_writer), cost_tracker, review_notes
 ```

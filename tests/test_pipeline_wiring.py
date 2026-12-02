@@ -176,3 +176,27 @@ def test_zero_images_fails_the_run_after_telegram(monkeypatch, run):
     with pytest.raises(SystemExit):
         run()
     assert run.calls["tg_results"]["ok"] == [] and run.calls["usage_log"] == []
+
+
+def test_vision_qc_reject_skips_upscale_and_is_reported(monkeypatch, run):
+    monkeypatch.setenv("DAILY_QUOTA_OVERRIDE", "1")
+    seen = []
+
+    def vision(path, rejected):
+        seen.append(path.name)
+        if "_b" in path.name:
+            pipeline.vision_qc.last_reason = "vision QC: lettering (label text)"
+            pipeline.vision_qc.last_notes[:] = []
+            return False
+        pipeline.vision_qc.last_reason = ""
+        pipeline.vision_qc.last_notes[:] = ["vision QC: possible malformed objects"]
+        return True
+
+    monkeypatch.setattr(pipeline.vision_qc, "check", vision)
+    calls = run()
+    assert len(calls["results"]["ok"]) == 1
+    errors = [f["error"] for f in calls["results"]["failed"]]
+    assert "QC failed: vision QC: lettering (label text)" in errors
+    text = calls["notes"].format_text()
+    assert "QC rejected: vision QC: lettering" in text and "possible malformed objects" in text
+    assert len(seen) == 2  # image A failed pixel QC first and never reached vision QC
