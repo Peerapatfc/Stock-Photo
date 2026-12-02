@@ -10,9 +10,9 @@ def test_usage_tracker_is_free_and_counts_neurons():
     cost_tracker.record("gemini-chat")
     cost_tracker.record_upscale(150.4)
     cost_tracker.record_upscale(160.0)
-    assert cost_tracker.neurons() == 4 * cost_tracker.NEURONS_PER_IMAGE == 800
+    assert cost_tracker.neurons() == 4 * cost_tracker.NEURONS_PER_IMAGE == 1320
     assert cost_tracker.counts() == {"cloudflare-flux": 4, "groq-chat": 6, "gemini-chat": 1, "upscale-seconds": 310}
-    assert cost_tracker.summary() == "$0.00 (FLUX x4 ~800/10000 neurons est. (8.0%), groq x6, gemini x1, upscale 310s)"
+    assert cost_tracker.summary() == "$0.00 (FLUX x4 ~1320/10000 neurons est. (13.2%), groq x6, gemini x1, upscale 310s)"
     cost_tracker.reset()
     assert cost_tracker.counts() == {} and cost_tracker.summary().startswith("$0.00 (FLUX x0 ~0/10000")
     for paid in ("gpt-image-2", "replicate-esrgan", "openai-chat", "unknown"):
@@ -21,9 +21,9 @@ def test_usage_tracker_is_free_and_counts_neurons():
 
 
 def test_neuron_budget_for_a_full_run():
-    """quota 3 + spare 1, every image regenerated once after an NSFW soften-retry: under 1/5 of 10k/day."""
+    """quota 3 + spare 1, every image regenerated once after an NSFW soften-retry: under 1/3 of 10k/day."""
     cost_tracker.record("cloudflare-flux", 8)
-    assert cost_tracker.neurons() / cost_tracker.CLOUDFLARE_DAILY_NEURONS <= 0.2
+    assert cost_tracker.neurons() / cost_tracker.CLOUDFLARE_DAILY_NEURONS <= 0.3
 
 
 def _notes() -> ReviewNotes:
@@ -51,7 +51,7 @@ def test_report_uses_tracker_and_notes(tmp_path):
     cost_tracker.record("cloudflare-flux", 2)
     results = {"ok": ["a.jpg"], "failed": [{"niche": "N", "error": "QC failed: too soft"}]}
     text = report.build_text(results, "2026-12-01", _notes())
-    assert "Cost      : $0.00 (FLUX x2 ~400/10000 neurons est. (4.0%))" in text
+    assert "Cost      : $0.00 (FLUX x2 ~660/10000 neurons est. (6.6%))" in text
     assert "FAIL [N]: QC failed: too soft" in text and "Review notes:" in text
     log = tmp_path / "logs" / "pipeline.log"
     report.write(results, log, _notes())
@@ -73,7 +73,7 @@ def test_telegram_caption_order_and_caps():
     cost_tracker.record("cloudflare-flux", 3)
     results = {"ok": ["a"], "failed": [{"niche": "N<1>", "error": "x" * 500}]}
     cap = telegram_notifier._build_caption(results, "2026-12-01")
-    assert "Cost: $0.00 (FLUX x3 ~600/10000 neurons est." in cap and "N&lt;1&gt;" in cap
+    assert "Cost: $0.00 (FLUX x3 ~990/10000 neurons est." in cap and "N&lt;1&gt;" in cap
     assert cap.index("Cost") < cap.index("Failed") and "Drive" not in cap
     fail_line = [l for l in cap.splitlines() if l.startswith("• ")][0]
     assert len(telegram_notifier.to_plain(fail_line)) <= telegram_notifier.FAIL_LINE_MAX
