@@ -300,3 +300,17 @@ Review notes:
   - [Authentic Cultural Scenes 090757] upscale local 31s; post-upscale QC rejected: post-upscale: exposure drift (over=10.4%, under=0.6%)
   - [Abstract Color Texture 090836] upscale local 30s
   - [Abstract Color Texture 090913] upscale local 30s
+
+[2026-12-09] Pipeline complete
+  Succeeded : 2
+  Failed    : 2
+  Cost      : $0.00 (FLUX x4 ~1320/10000 neurons est. (13.2%), groq x6, gemini x2, upscale 62s)
+  FAIL [Authentic Cultural Scenes]: QC failed: overexposed (5.6% pixels > 250)
+  FAIL [Authentic Cultural Scenes]: QC failed: excessive neon/filtering (19.8% pixels S>200)
+Review notes:
+  - FLUX output: glance at each image for text/signature artifacts or malformed objects before it sells
+  - Adobe Stock SFTP upload skipped (credentials not set)
+  - [Sustainable Sophistication 120551] upscale local 31s
+  - [Authentic Cultural Scenes 120630] QC rejected: overexposed (5.6% pixels > 250)
+  - [Abstract Color Texture 120633] upscale local 30s; title 71 chars (> 70)
+  - [Authentic Cultural Scenes 120710] QC rejected: excessive neon/filtering (19.8% pixels S>200)
