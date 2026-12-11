@@ -314,3 +314,17 @@ Review notes:
   - [Authentic Cultural Scenes 120630] QC rejected: overexposed (5.6% pixels > 250)
   - [Abstract Color Texture 120633] upscale local 30s; title 71 chars (> 70)
   - [Authentic Cultural Scenes 120710] QC rejected: excessive neon/filtering (19.8% pixels S>200)
+
+[2026-12-11] Pipeline complete
+  Succeeded : 2
+  Failed    : 2
+  Cost      : $0.00 (FLUX x4 ~1320/10000 neurons est. (13.2%), groq x6, gemini x3, upscale 41s)
+  FAIL [Abstract Color Texture]: QC failed: vision QC: signature/watermark (Light wood planks arranged horizontally with some adhesive residue at top and bottom.)
+  FAIL [Sustainable Sophistication]: QC failed: overexposed (6.4% pixels > 250)
+Review notes:
+  - FLUX output: glance at each image for text/signature artifacts or malformed objects before it sells
+  - Adobe Stock SFTP upload skipped (credentials not set)
+  - [Authentic Cultural Scenes 155433] upscale local 21s
+  - [Abstract Color Texture 155501] QC rejected: vision QC: signature/watermark (Light wood planks arranged horizontally with some adhesive residue at top and bottom.)
+  - [Sustainable Sophistication 155510] QC rejected: overexposed (6.4% pixels > 250)
+  - [Abstract Color Texture 155512] upscale local 20s
