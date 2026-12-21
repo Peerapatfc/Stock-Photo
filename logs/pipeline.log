@@ -367,3 +367,17 @@ Review notes:
   - [Abstract Color Texture 055922] upscale local 21s
   - [Sustainable Sophistication 055949] upscale local 20s
   - [Authentic Cultural Scenes 060018] QC rejected: excessive neon/filtering (24.6% pixels S>200)
+
+[2026-12-21] Pipeline complete
+  Succeeded : 2
+  Failed    : 2
+  Cost      : $0.00 (FLUX x4 ~1320/10000 neurons est. (13.2%), groq x6, gemini x2, upscale 59s)
+  FAIL [Authentic Cultural Scenes]: QC failed: excessive neon/filtering (22.5% pixels S>200)
+  FAIL [Sustainable Sophistication]: QC failed: excessive neon/filtering (27.3% pixels S>200)
+Review notes:
+  - FLUX output: glance at each image for text/signature artifacts or malformed objects before it sells
+  - Adobe Stock SFTP upload skipped (credentials not set)
+  - [Authentic Cultural Scenes 063155] QC rejected: excessive neon/filtering (22.5% pixels S>200)
+  - [Abstract Color Texture 063158] upscale local 30s
+  - [Sustainable Sophistication 063235] QC rejected: excessive neon/filtering (27.3% pixels S>200)
+  - [Authentic Cultural Scenes 063237] upscale local 29s
