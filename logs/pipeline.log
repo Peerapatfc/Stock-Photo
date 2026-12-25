@@ -395,3 +395,16 @@ Review notes:
   - [Abstract Color Texture 064118] upscale local 17s
   - [Authentic Cultural Scenes 064144] QC rejected: overexposed (8.1% pixels > 250)
   - [Abstract Color Texture 064150] upscale local 16s
+
+[2026-12-25] Pipeline complete
+  Succeeded : 3
+  Failed    : 1
+  Cost      : $0.00 (FLUX x4 ~1320/10000 neurons est. (13.2%), groq x7, gemini x3, upscale 49s)
+  FAIL [Authentic Cultural Scenes]: QC failed: overexposed (11.3% pixels > 250)
+Review notes:
+  - FLUX output: glance at each image for text/signature artifacts or malformed objects before it sells
+  - Adobe Stock SFTP upload skipped (credentials not set)
+  - [Sustainable Sophistication 070924] upscale local 17s
+  - [Abstract Color Texture 070948] upscale local 16s
+  - [Authentic Cultural Scenes 071011] QC rejected: overexposed (11.3% pixels > 250)
+  - [Sustainable Sophistication 071014] upscale local 16s
