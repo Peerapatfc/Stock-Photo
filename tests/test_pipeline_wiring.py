@@ -200,3 +200,20 @@ def test_vision_qc_reject_skips_upscale_and_is_reported(monkeypatch, run):
     text = calls["notes"].format_text()
     assert "QC rejected: vision QC: lettering" in text and "possible malformed objects" in text
     assert len(seen) == 2  # image A failed pixel QC first and never reached vision QC
+
+
+def test_upscaled_artifact_reject_is_reported_and_not_kept(monkeypatch, run):
+    monkeypatch.setenv("DAILY_QUOTA_OVERRIDE", "1")
+
+    def artifacts(path, rejected):
+        if "_b" in path.name:
+            pipeline.vision_qc.last_reason = "vision QC: artifacts (melted jar rim)"
+            return False
+        pipeline.vision_qc.last_reason = ""
+        return True
+
+    monkeypatch.setattr(pipeline.vision_qc, "check_upscaled", artifacts)
+    calls = run()
+    assert len(calls["results"]["ok"]) == 1 and "_b" not in calls["results"]["ok"][0]
+    assert "post-upscale QC failed: vision QC: artifacts (melted jar rim)" in [f["error"] for f in calls["results"]["failed"]]
+    assert "vision QC: artifacts" in calls["notes"].format_text()

@@ -148,6 +148,15 @@ def run_pipeline() -> None:
                 notes.add(label, f"post-upscale QC rejected: {reason}")
                 continue
 
+            artifacts_ok = vision_qc.check_upscaled(ready_path, rejected_dir)
+            for n in vision_qc.last_notes:
+                notes.add(label, n)
+            if not artifacts_ok:
+                reason = vision_qc.last_reason or "unknown"
+                results["failed"].append({"niche": niche_name, "error": f"post-upscale QC failed: {reason}"})
+                notes.add(label, f"post-upscale QC rejected: {reason}")
+                continue
+
             meta_info = metadata_writer.write(ready_path, prompt_text, niche_name, contributor_name)
             for n in metadata_writer.review(meta_info or {}):
                 notes.add(label, n)

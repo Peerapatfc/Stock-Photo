@@ -1,6 +1,9 @@
+import base64
+import io
 import json
 
 import pytest
+from PIL import Image
 
 from src import llm_client, vision_qc
 
@@ -84,3 +87,35 @@ def test_llm_client_providers_pin_skips_groq(monkeypatch):
     monkeypatch.setenv("GROQ_API_KEY", "g")
     with pytest.raises(llm_client.LLMUnavailable):  # gemini pinned but no key
         llm_client.chat([{"role": "user", "content": "x"}], providers=["gemini"])
+
+
+@pytest.fixture
+def big(tmp_path):
+    p = tmp_path / "big.jpg"
+    Image.new("RGB", (2560, 2560), "gray").save(p, "JPEG")
+    return p
+
+
+def test_upscaled_clean_image_sends_overview_and_full_size_crops(gemini, big, tmp_path):
+    gemini["reply"] = llm_client.Completion('{"artifacts": false, "detail": ""}', "gemini", "m", fallback=False)
+    assert vision_qc.check_upscaled(big, tmp_path / "rej") is True and big.exists()
+    parts = gemini["messages"][0]["content"][1:]
+    sizes = [Image.open(io.BytesIO(base64.b64decode(p["image_url"]["url"].split(",", 1)[1]))).size for p in parts]
+    assert sizes == [(1024, 1024)] + [(640, 640)] * 5
+    assert gemini["kw"]["providers"] == ["gemini"]
+
+
+def test_upscaled_artifacts_reject_and_move_file(gemini, big, tmp_path):
+    gemini["reply"] = llm_client.Completion('{"artifacts": true, "detail": "mosaic grain texture"}', "gemini", "m",
+                                            fallback=False)
+    assert vision_qc.check_upscaled(big, tmp_path / "rej") is False
+    assert vision_qc.last_reason == "vision QC: artifacts (mosaic grain texture)"
+    assert not big.exists() and (tmp_path / "rej" / "big.jpg").exists()
+
+
+def test_upscaled_fails_open_and_can_be_off(monkeypatch, gemini, big, tmp_path):
+    gemini["reply"] = llm_client.Completion("not json", "gemini", "m", fallback=False)
+    assert vision_qc.check_upscaled(big, tmp_path / "rej") is True and big.exists()
+    assert vision_qc.last_notes == ["vision QC skipped (JSONDecodeError)"]
+    monkeypatch.setenv("VISION_QC", "off")
+    assert vision_qc.check_upscaled(big, tmp_path / "rej") is True and vision_qc.last_notes == []
