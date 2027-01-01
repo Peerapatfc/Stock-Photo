@@ -432,3 +432,18 @@ Review notes:
   - [Authentic Cultural Scenes 072551] upscale local 17s
   - [Sustainable Sophistication 072622] upscale local 17s
   - [Abstract Color Texture 072644] upscale local 16s
+
+[2027-01-01] Pipeline complete
+  Succeeded : 1
+  Failed    : 3
+  Cost      : $0.00 (FLUX x4 ~1320/10000 neurons est. (13.2%), groq x5, gemini x4, upscale 33s)
+  FAIL [Authentic Cultural Scenes]: QC failed: excessive neon/filtering (26.6% pixels S>200)
+  FAIL [Abstract Color Texture]: post-upscale QC failed: vision QC: artifacts (AI-generated silk fabric texture shows artificial smearing and lack of realistic woven fiber details.)
+  FAIL [Authentic Cultural Scenes]: QC failed: excessive neon/filtering (33.3% pixels S>200)
+Review notes:
+  - FLUX output: glance at each image for text/signature artifacts or malformed objects before it sells
+  - Adobe Stock SFTP upload skipped (credentials not set)
+  - [Sustainable Sophistication 074414] upscale local 17s
+  - [Authentic Cultural Scenes 074438] QC rejected: excessive neon/filtering (26.6% pixels S>200)
+  - [Abstract Color Texture 074442] upscale local 16s; post-upscale QC rejected: vision QC: artifacts (AI-generated silk fabric texture shows artificial smearing and lack of realistic woven fiber details.)
+  - [Authentic Cultural Scenes 074504] QC rejected: excessive neon/filtering (33.3% pixels S>200)
